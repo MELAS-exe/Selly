@@ -2,7 +2,7 @@
 // and a small Nostr relay for them, behind one port. The web app runs elsewhere (Vercel) and calls this port for
 // /api/v1, like the rewrites of next.config.ts do locally. Demo only, never in production: the wallets are fake.
 //
-// 1. Answers on $PORT at once (503 until ready), so the host sees the service start.
+// 1. Answers on $PORT at once, so the host sees the service start; requests wait until everything is ready.
 // 2. Starts the relay (in this process), the fake wallets, then core, which applies the migrations.
 // 3. On an empty database: links the platform wallet and makes Maison Sokhna (apps/core/scripts/demo-shop.mts).
 // 4. Starts the agent.
@@ -15,7 +15,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { createServer, request, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, request, type ServerResponse } from 'node:http';
 import type { Readable } from 'node:stream';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { TestRelay } from '@selly/nwc/testkit';
@@ -29,6 +29,10 @@ const WALLET_PORT = 7788;
 const SLUG = 'maison-sokhna';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let ready = false;
+let markReady = () => {};
+const whenReady = new Promise<void>((resolve) => {
+  markReady = resolve;
+});
 
 const AGENT_PATHS = /^\/api\/v1\/(chat|conversations|assistant)(\/|\?|$)/;
 function target(method: string, url: string): { port: number; path: string } | null {
@@ -78,7 +82,16 @@ createServer((req, res) => {
   }
   const to = target(req.method ?? 'GET', url);
   if (!to) return res.writeHead(404).end();
-  if (!ready) return res.writeHead(503, { 'retry-after': '20' }).end();
+  if (ready) return proxy(req, res, to);
+  // The host's health check is told at once; a visitor who wakes the service waits for it (about a minute).
+  if (url === '/healthz') return res.writeHead(503, { 'retry-after': '20' }).end();
+  void Promise.race([whenReady, sleep(100_000)]).then(() =>
+    ready ? proxy(req, res, to) : res.writeHead(503, { 'retry-after': '20' }).end(),
+  );
+}).listen(PORT, '0.0.0.0');
+console.log(`split: listening on ${PORT}`);
+
+function proxy(req: IncomingMessage, res: ServerResponse, to: { port: number; path: string }) {
   // Streams both ways, so server-sent events go through unbuffered.
   const up = request(
     {
@@ -99,8 +112,7 @@ createServer((req, res) => {
   });
   req.pipe(up);
   res.on('close', () => up.destroy());
-}).listen(PORT, '0.0.0.0');
-console.log(`split: listening on ${PORT}`);
+}
 
 const children: ChildProcess[] = [];
 function start(name: string, command: string, env: Record<string, string> = {}) {
@@ -194,4 +206,5 @@ if (shop === 404) {
 start('the agent', 'node --max-old-space-size=128 apps/agent/dist/index.js');
 await waitFor('http://127.0.0.1:4100/healthz', 'the agent');
 ready = true;
+markReady();
 console.log(`split: ready, ${process.env.APP_BASE_URL}/s/${SLUG}`);
