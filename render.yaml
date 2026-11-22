@@ -21,7 +21,8 @@ services:
         sync: false
       - key: DEMO_DATABASE_URL
         sync: false
-      # Backblaze B2: https://s3.<region>.backblazeb2.com, its region, the two buckets and an application key.
+      # S3 storage (Neon): its endpoint and region, the two buckets and a credential. CDN_BASE_URL is this service
+      # + /media: the container serves the public photos (infra/split/start.mts).
       - key: S3_ENDPOINT
         sync: false
       - key: S3_PRESIGN_ENDPOINT

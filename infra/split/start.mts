@@ -15,7 +15,9 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { createServer, request } from 'node:http';
+import { createServer, request, type ServerResponse } from 'node:http';
+import type { Readable } from 'node:stream';
+import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { TestRelay } from '@selly/nwc/testkit';
 
 const PORT = Number(process.env.PORT ?? 10000);
@@ -37,8 +39,44 @@ function target(method: string, url: string): { port: number; path: string } | n
   return null;
 }
 
+// The public photos (CDN_BASE_URL = this service + /media), read from the public bucket with the service's keys:
+// some S3 services (Neon's) have no public buckets.
+const s3 = new S3Client({
+  endpoint: process.env.S3_ENDPOINT,
+  region: process.env.S3_REGION ?? 'us-east-1',
+  forcePathStyle: true,
+  credentials: {
+    accessKeyId: process.env.S3_ACCESS_KEY_ID ?? '',
+    secretAccessKey: process.env.S3_SECRET_ACCESS_KEY ?? '',
+  },
+});
+async function media(key: string, res: ServerResponse) {
+  try {
+    const obj = await s3.send(
+      new GetObjectCommand({ Bucket: process.env.S3_BUCKET_PUBLIC, Key: key }),
+    );
+    res.writeHead(200, {
+      'content-type': obj.ContentType ?? 'application/octet-stream',
+      ...(obj.ContentLength !== undefined ? { 'content-length': String(obj.ContentLength) } : {}),
+      // Keys are never reused for other content (a new upload gets a new key).
+      'cache-control': 'public, max-age=31536000, immutable',
+    });
+    (obj.Body as Readable).pipe(res);
+  } catch (err) {
+    const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    res.writeHead(status === 404 || status === 403 ? 404 : 502).end();
+  }
+}
+
 createServer((req, res) => {
-  const to = target(req.method ?? 'GET', req.url ?? '/');
+  const url = req.url ?? '/';
+  if (req.method === 'GET' && url.startsWith('/media/')) {
+    const key = decodeURIComponent(url.slice('/media/'.length).split('?')[0] ?? '');
+    if (!key || key.split('/').some((part) => part === '' || part === '..'))
+      return res.writeHead(404).end();
+    return void media(key, res);
+  }
+  const to = target(req.method ?? 'GET', url);
   if (!to) return res.writeHead(404).end();
   if (!ready) return res.writeHead(503, { 'retry-after': '20' }).end();
   // Streams both ways, so server-sent events go through unbuffered.
