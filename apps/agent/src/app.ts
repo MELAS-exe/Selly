@@ -132,11 +132,14 @@ export function buildApp(opts: BuildOptions = {}): FastifyInstance & { services:
     (config.coreUrl
       ? new HttpCoreClient(config.coreUrl, config.serviceToken)
       : new FakeCore(config.appBaseUrl));
+  // LLM_FALLBACK may list several providers, comma separated: each is tried in turn when the one before fails.
   const llm =
     opts.llm ??
-    (config.llmFallback
-      ? new FallbackProvider(providerFor(config.llmPrimary), providerFor(config.llmFallback))
-      : providerFor(config.llmPrimary));
+    [config.llmPrimary, ...config.llmFallback.split(',')]
+      .map((spec) => spec.trim())
+      .filter(Boolean)
+      .map(providerFor)
+      .reduceRight((fallback, provider) => new FallbackProvider(provider, fallback));
   const hub = new EventHub();
   const entitlements = new EntitlementsCache(core);
   const profiles = new ProfileCache(core);
