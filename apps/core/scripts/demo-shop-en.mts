@@ -9,7 +9,7 @@ import { nip19 } from 'nostr-tools';
 import { finalizeEvent } from 'nostr-tools/pure';
 
 const CORE = process.env.CORE ?? 'http://localhost:4000';
-const ORIGIN = 'http://localhost:3000';
+const ORIGIN = (process.env.APP_BASE_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const DB_CONTAINER = process.env.DB_CONTAINER ?? 'selly-postgres-1';
 const SLUG = 'maison-sokhna';
 /** The demo shop's public key, as in demo-shop.mts and JUDGES.txt. */

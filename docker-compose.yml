@@ -1,5 +1,9 @@
 # Runs the whole project, with the Maison Sokhna demo shop and fake Lightning wallets:  docker compose up --build
 # Infrastructure only (to run the apps with `pnpm dev`):  pnpm infra:up
+# On a public server, with HTTPS: see docker-compose.public.yml.
+#
+# PUBLIC_URL   the site's address, default http://localhost:3000
+# STORAGE_URL  the photo storage's address as browsers reach it, default http://localhost:9000
 name: selly
 
 x-node-healthcheck: &node-healthcheck
@@ -31,7 +35,7 @@ services:
     image: rustfs/rustfs:latest
     environment:
       RUSTFS_ACCESS_KEY: selly
-      RUSTFS_SECRET_KEY: selly-secret-key
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-selly-secret-key}
       RUSTFS_ADDRESS: ":9000"
     ports:
       - "9000:9000"
@@ -52,8 +56,10 @@ services:
         condition: service_healthy
     environment:
       AWS_ACCESS_KEY_ID: selly
-      AWS_SECRET_ACCESS_KEY: selly-secret-key
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-selly-secret-key}
       AWS_DEFAULT_REGION: us-east-1
+      # Browsers upload photos straight to the storage from the site: CORS allows its origin.
+      APP_ORIGIN: ${PUBLIC_URL:-http://localhost:3000}
     volumes:
       - ./infra/storage-init.sh:/init/storage.sh:ro
     entrypoint: ["/bin/sh", "/init/storage.sh"]
@@ -94,17 +100,18 @@ services:
     environment:
       NODE_ENV: production
       CORE_PORT: 4000
-      APP_BASE_URL: http://localhost:3000
+      APP_BASE_URL: ${PUBLIC_URL:-http://localhost:3000}
       DATABASE_URL: postgres://selly:selly@postgres:5432/selly
       DATABASE_DIRECT_URL: postgres://selly:selly@postgres:5432/selly
       MEDIA_STORE: s3
       S3_ENDPOINT: http://storage:9000
       # Browsers upload photos to the storage directly: presigned URLs use the address they can reach.
-      S3_PRESIGN_ENDPOINT: http://localhost:9000
+      S3_PRESIGN_ENDPOINT: ${STORAGE_URL:-http://localhost:9000}
+      CDN_BASE_URL: ${STORAGE_URL:-http://localhost:9000}/selly-public
       S3_BUCKET_PUBLIC: selly-public
       S3_BUCKET_PRIVATE: selly-private
       S3_ACCESS_KEY_ID: selly
-      S3_SECRET_ACCESS_KEY: selly-secret-key
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-selly-secret-key}
       SERVICE_TOKEN_AGENT: ${SERVICE_TOKEN_AGENT:-dev-agent-token}
       EVENTS_HMAC_SECRET: ${EVENTS_HMAC_SECRET:-dev-events-secret}
       # Core delivers its events (order paid, expired...) to the agent.
@@ -157,7 +164,7 @@ services:
       EVENTS_HMAC_SECRET: ${EVENTS_HMAC_SECRET:-dev-events-secret}
       # Local stack only: lets production mode start with the development secrets above.
       ALLOW_DEV_SECRETS: "true"
-      APP_BASE_URL: http://localhost:3000
+      APP_BASE_URL: ${PUBLIC_URL:-http://localhost:3000}
       LLM_PRIMARY: ${LLM_PRIMARY:-demo}
       LLM_FALLBACK: ${LLM_FALLBACK:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -188,8 +195,8 @@ services:
       <<: *node-healthcheck
 
   # The fake Lightning wallets, and Maison Sokhna made once (infra/demo/run.mjs): its products and photos, six weeks
-  # of paid orders, discussions. DEMO_LANG=en makes it in English. Pay an invoice from a terminal:
-  #   docker compose exec demo pnpm testwallet pay
+  # of paid orders, discussions. DEMO_LANG=en makes it in English. Pay an invoice from the payment page ("Pay with
+  # the demo wallet") or from a terminal:  docker compose exec demo pnpm testwallet pay
   demo:
     build:
       context: .
@@ -205,10 +212,13 @@ services:
       - demostate:/state
     environment:
       CORE: http://core:4000
+      APP_BASE_URL: ${PUBLIC_URL:-http://localhost:3000}
       DEMO_DATABASE_URL: postgres://selly:selly@postgres:5432/selly
       DEMO_LANG: ${DEMO_LANG:-fr}
       TESTWALLET_RELAY: ws://relay:8080
       TESTWALLET_STATE: /state/testwallet.json
+      # The control API listens on the private network, for the web app's demo pay button; no port is published.
+      TESTWALLET_HOST: 0.0.0.0
       # For core's CLI, which links the platform wallet (subscriptions).
       DATABASE_URL: postgres://selly:selly@postgres:5432/selly
       SECRETS_KEK_V1: ${SECRETS_KEK_V1:-}
@@ -232,6 +242,8 @@ services:
         AGENT_URL: http://agent:4100
     environment:
       NODE_ENV: production
+      # The fake wallets of the demo service: shows "Pay with the demo wallet" on payment pages (app/api/demo/pay).
+      DEMO_WALLET_URL: http://demo:7788
     ports:
       - "3000:3000"
     depends_on:

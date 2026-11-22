@@ -33,8 +33,9 @@ export class TestRelay {
     });
   }
 
-  static async start(): Promise<TestRelay> {
-    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  /** On a free port by default; the split demo (infra/split) gives it a fixed one. */
+  static async start(port = 0): Promise<TestRelay> {
+    const wss = new WebSocketServer({ port, host: '127.0.0.1' });
     await new Promise<void>((resolve) => wss.once('listening', () => resolve()));
     return new TestRelay(wss);
   }

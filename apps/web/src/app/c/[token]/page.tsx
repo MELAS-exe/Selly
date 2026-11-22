@@ -58,7 +58,7 @@ export default async function CheckoutPage({ params }: { params: Promise<{ token
             <p className="sf-eyebrow">
               {t('Commande', 'Order')} {order.number}
             </p>
-            <CheckoutLive view={view} />
+            <CheckoutLive view={view} demoPay={Boolean(process.env.DEMO_WALLET_URL)} />
           </div>
 
           <aside className="space-y-8 lg:pt-[7.5rem]">

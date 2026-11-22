@@ -10,7 +10,9 @@
 //
 // Core must run with INVOICE_PROVIDER=nwc and NWC_ALLOW_INSECURE_RELAYS=true (the relay is ws://).
 // TESTWALLET_RELAY  relay URL, default ws://localhost:7777 (the relay service of docker-compose.yml)
-// TESTWALLET_PORT   control API on 127.0.0.1, default 7788
+// TESTWALLET_PORT   control API port, default 7788
+// TESTWALLET_HOST   address the control API listens on, default 127.0.0.1 (the demo service of docker-compose.yml
+//                   listens on its private network, so the web app's demo pay button can reach it)
 // TESTWALLET_STATE  absolute path of the keys file, default .testwallet.json at the repository root
 // The wallet keys are kept in that file, so the links survive a restart; the
 // invoices do not (they live in memory, as in a real wallet that was reset).
@@ -26,6 +28,7 @@ const STATE = process.env.TESTWALLET_STATE
   : new URL('.testwallet.json', ROOT);
 const RELAY = process.env.TESTWALLET_RELAY ?? 'ws://localhost:7777';
 const PORT = Number(process.env.TESTWALLET_PORT ?? 7788);
+const HOST = process.env.TESTWALLET_HOST ?? '127.0.0.1';
 const API = `http://127.0.0.1:${PORT}`;
 
 type Role = 'vendor' | 'platform' | 'demo';
@@ -94,8 +97,8 @@ async function serve() {
       send(res, 500, { error: String((err as Error).message ?? err) });
     }
   });
-  // Localhost only: anyone who can reach this can "pay" invoices.
-  server.listen(PORT, '127.0.0.1');
+  // Anyone who can reach this can "pay" invoices: localhost, or a private network, never a published port.
+  server.listen(PORT, HOST);
 
   console.log(`Fake wallets online on ${RELAY} (receive only: get_info, get_balance, make_invoice, lookup_invoice,
 and payment_received notifications; no pay_invoice).

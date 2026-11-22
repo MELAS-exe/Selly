@@ -17,7 +17,7 @@ import sharp from 'sharp';
 
 const CORE = process.env.CORE ?? 'http://localhost:4000';
 const WALLET = process.env.TESTWALLET ?? 'http://127.0.0.1:7788';
-const ORIGIN = 'http://localhost:3000';
+const ORIGIN = (process.env.APP_BASE_URL ?? 'http://localhost:3000').replace(/\/$/, '');
 const DB_CONTAINER = process.env.DB_CONTAINER ?? 'selly-postgres-1';
 const PHOTOS = new URL('demo-shop-photos/', import.meta.url);
 const SLUG = 'maison-sokhna';

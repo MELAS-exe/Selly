@@ -2,7 +2,8 @@
 // made once on an empty database. Local demo only, never in production.
 //
 // 1. Forwards localhost:9000 to the storage service: core signs upload URLs for http://localhost:9000, the address a
-//    browser reaches, and the signature covers that host, so the seed script must send its photos there too.
+//    browser reaches, and the signature covers that host, so the seed script must send its photos there too. On a
+//    public server the storage has its own address, and Caddy answers it on the private network as well.
 // 2. Runs the fake wallets (pnpm dev:testwallet) for as long as the container lives: `docker compose exec demo pnpm
 //    testwallet pay` pays the newest invoice.
 // 3. Links the platform wallet (subscriptions), then makes the demo shop, in English when DEMO_LANG=en.
@@ -79,5 +80,5 @@ if (store.status === 404) {
 }
 
 writeFileSync(READY, '');
-console.log(`demo: ready on http://localhost:3000/s/${SLUG}
+console.log(`demo: ready on ${process.env.APP_BASE_URL ?? 'http://localhost:3000'}/s/${SLUG}
   pay the newest invoice:  docker compose exec demo pnpm testwallet pay`);

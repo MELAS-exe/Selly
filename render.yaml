@@ -1,0 +1,70 @@
+# The back end of the free split demo on Render (infra/split/README.md): one free web service with core, the agent
+# and the fake wallets. Render -> New -> Blueprint -> this repository. The values marked sync: false are asked for
+# when the blueprint is created.
+services:
+  - type: web
+    name: selly-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./infra/split/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      # The site's address on Vercel, e.g. https://selly-demo.vercel.app (no trailing slash).
+      - key: APP_BASE_URL
+        sync: false
+      # Neon's connection string, connection pooling off.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_DIRECT_URL
+        sync: false
+      - key: DEMO_DATABASE_URL
+        sync: false
+      # Backblaze B2: https://s3.<region>.backblazeb2.com, its region, the two buckets and an application key.
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_PRESIGN_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: CDN_BASE_URL
+        sync: false
+      - key: S3_BUCKET_PUBLIC
+        sync: false
+      - key: S3_BUCKET_PRIVATE
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: SERVICE_TOKEN_AGENT
+        generateValue: true
+      - key: EVENTS_HMAC_SECRET
+        generateValue: true
+      - key: SECRETS_KEK_V1
+        generateValue: true
+      - key: TESTWALLET_SEED
+        generateValue: true
+      - key: MEDIA_STORE
+        value: s3
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: INVOICE_PROVIDER
+        value: nwc
+      # The fake wallets' relay runs in the same container, on ws://127.0.0.1.
+      - key: NWC_ALLOW_INSECURE_RELAYS
+        value: "true"
+      - key: MIGRATE_ON_START
+        value: "true"
+      - key: SEED_DEMO
+        value: "false"
+      - key: ALLOW_DEV_SECRETS
+        value: "false"
+      # Vercel, Render's proxy, then the router of infra/split/start.mts.
+      - key: TRUST_PROXY
+        value: "3"
+      - key: LLM_PRIMARY
+        value: demo
+      - key: DEMO_LANG
+        value: fr

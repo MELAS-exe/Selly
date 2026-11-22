@@ -1,0 +1,5 @@
+# Local test only: Caddy's certificate for *.localhost is self-signed, so the seed script must accept it.
+services:
+  demo:
+    environment:
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"

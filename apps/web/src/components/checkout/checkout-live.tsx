@@ -21,7 +21,8 @@ type Live = {
 
 const POLL_MS = 5000;
 
-export function CheckoutLive({ view }: { view: CheckoutView }) {
+/** `demoPay`: the public demo's fake wallet can pay this invoice (app/api/demo/pay). */
+export function CheckoutLive({ view, demoPay = false }: { view: CheckoutView; demoPay?: boolean }) {
   const { money, sats } = useMoney();
   const t = useT();
   const { order, store } = view;
@@ -37,6 +38,7 @@ export function CheckoutLive({ view }: { view: CheckoutView }) {
   );
   const [copied, setCopied] = useState(false);
   const [renewing, setRenewing] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const token = order.public_token;
   const done = live.status === 'cancelled' || live.status === 'fulfilled';
@@ -145,6 +147,26 @@ export function CheckoutLive({ view }: { view: CheckoutView }) {
       apply({ status: v.order.status, invoice: v.invoice, paid_at: v.order.paid_at });
     } finally {
       setRenewing(false);
+    }
+  };
+
+  // The live stream then shows the payment, as for any wallet.
+  const demoPayNow = async () => {
+    setPaying(true);
+    setProblem(null);
+    const res = await fetch('/api/demo/pay', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      setProblem(
+        t(
+          'Le portefeuille de démo n’a pas pu payer. Réessayez.',
+          'The demo wallet could not pay. Try again.',
+        ),
+      );
+      setPaying(false);
     }
   };
 
@@ -266,6 +288,26 @@ export function CheckoutLive({ view }: { view: CheckoutView }) {
                     )}
                   </p>
                   <div className="mt-6 grid w-full gap-3">
+                    {demoPay && (
+                      <div className="border border-dashed border-d-hairline p-4 text-center">
+                        <button
+                          type="button"
+                          onClick={demoPayNow}
+                          disabled={paying}
+                          className="sf-btn sf-btn-primary w-full disabled:opacity-50"
+                        >
+                          {paying
+                            ? t('Paiement en cours…', 'Paying…')
+                            : t('Payer avec le portefeuille de démo', 'Pay with the demo wallet')}
+                        </button>
+                        <p className="mt-2 text-[0.9375rem] text-d-ink-soft">
+                          {t(
+                            'Démo : un faux portefeuille paie la facture, aucun argent réel.',
+                            'Demo: a test wallet pays the invoice, no real money.',
+                          )}
+                        </p>
+                      </div>
+                    )}
                     <a href={invoice.lightning_uri} className="sf-btn sf-btn-primary">
                       {t('Ouvrir mon portefeuille', 'Open my wallet')} <ExternalLink size={16} />
                     </a>
