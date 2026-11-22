@@ -12,6 +12,8 @@ const flag = z
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   CORE_PORT: z.coerce.number().int().default(4000),
+  // 127.0.0.1 when another process in the same container is the only way in (infra/split).
+  CORE_HOST: z.string().default('0.0.0.0'),
   // Proxies in front of core whose X-Forwarded-For is believed: 1 for the web app, 2 with a CDN in front.
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(1),
   APP_BASE_URL: z.url().default('http://localhost:3000'),

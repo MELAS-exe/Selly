@@ -10,6 +10,8 @@ export const DEV_SECRETS = {
 export interface AgentConfig {
   nodeEnv: string;
   port: number;
+  /** 127.0.0.1 when another process in the same container is the only way in (infra/split). */
+  host: string;
   appBaseUrl: string;
   /** Base URL of core's internal API. Empty means the in-memory fake core (local demo and tests). */
   coreUrl: string;
@@ -39,6 +41,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentConfig {
   return {
     nodeEnv,
     port: Number(env.AGENT_PORT ?? 4100),
+    host: env.AGENT_HOST ?? '0.0.0.0',
     appBaseUrl: (env.APP_BASE_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
     coreUrl:
       env.AGENT_CORE_MODE === 'fake'

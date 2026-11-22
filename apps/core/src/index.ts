@@ -205,7 +205,7 @@ async function main() {
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
 
-  await app.listen({ port: config.CORE_PORT, host: '0.0.0.0' });
+  await app.listen({ port: config.CORE_PORT, host: config.CORE_HOST });
 }
 
 main().catch((err) => {

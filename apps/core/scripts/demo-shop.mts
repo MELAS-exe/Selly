@@ -11,6 +11,7 @@
 // change SLUG) to run the script again.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { nip19 } from 'nostr-tools';
 import { finalizeEvent } from 'nostr-tools/pure';
 import sharp from 'sharp';
@@ -324,15 +325,26 @@ class Session {
 
 /** Runs SQL in the local database (dev only). */
 function sql(query: string) {
-  // DEMO_DATABASE_URL: psql straight to the database (the demo service of docker-compose.yml); otherwise through the
+  // DEMO_DATABASE_URL: straight to the database with scripts/run-sql.mjs (the demo services); otherwise psql in the
   // database container.
   const url = process.env.DEMO_DATABASE_URL;
-  const psql = ['-At', '-v', 'ON_ERROR_STOP=1'];
   return execFileSync(
-    url ? 'psql' : 'docker',
+    url ? process.execPath : 'docker',
     url
-      ? [url, ...psql]
-      : ['exec', '-i', DB_CONTAINER, 'psql', '-U', 'selly', '-d', 'selly', ...psql],
+      ? [fileURLToPath(new URL('./run-sql.mjs', import.meta.url)), url]
+      : [
+          'exec',
+          '-i',
+          DB_CONTAINER,
+          'psql',
+          '-U',
+          'selly',
+          '-d',
+          'selly',
+          '-At',
+          '-v',
+          'ON_ERROR_STOP=1',
+        ],
     {
       input: query,
       encoding: 'utf8',
