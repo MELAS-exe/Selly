@@ -1,0 +1,30 @@
+# The public demo's front door (docker-compose.public.yml): HTTPS for the site and for the photo storage, with
+# certificates from Let's Encrypt (or a local one for *.localhost).
+
+{$SITE_DOMAIN} {
+	# Compress pages and assets, never the live streams (server-sent events must not be buffered).
+	encode {
+		gzip
+		zstd
+		match {
+			header Content-Type text/html*
+			header Content-Type text/css*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type image/svg+xml*
+		}
+	}
+	reverse_proxy web:3000
+}
+
+# The S3 storage, for its two buckets only: public photos, and presigned uploads to the private one. The rest of
+# its API stays private. The Host header is passed through, which the upload signatures cover.
+{$STORAGE_DOMAIN} {
+	@buckets path /selly-public/* /selly-private/*
+	handle @buckets {
+		reverse_proxy storage:9000
+	}
+	handle {
+		respond 404
+	}
+}

@@ -1,0 +1,80 @@
+# The demo stack on a public server, behind HTTPS (Caddy). Run with infra/deploy/setup.sh, which writes .env:
+#   docker compose -f docker-compose.yml -f docker-compose.public.yml up -d --build
+#
+# Only Caddy is reachable from outside (ports 80 and 443). The database, the storage API, the relay and the apps
+# are on the private network; the secrets come from .env instead of the development values of docker-compose.yml.
+#
+# SITE_DOMAIN, STORAGE_DOMAIN                 the two host names, e.g. selly.1-2-3-4.sslip.io, s3.1-2-3-4.sslip.io
+# PUBLIC_URL, STORAGE_URL                     https:// + each of them
+# SERVICE_TOKEN_AGENT, EVENTS_HMAC_SECRET     random, 32 characters or more
+# S3_SECRET_KEY                               random
+
+x-public: &public
+  restart: unless-stopped
+
+services:
+  caddy:
+    <<: *public
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in .env}
+      STORAGE_DOMAIN: ${STORAGE_DOMAIN:?set STORAGE_DOMAIN in .env}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    networks:
+      default:
+        # The demo service uploads its photos to STORAGE_URL: it reaches Caddy on the private network.
+        aliases:
+          - ${SITE_DOMAIN}
+          - ${STORAGE_DOMAIN}
+    depends_on:
+      - web
+
+  postgres:
+    <<: *public
+    ports: !reset []
+
+  storage:
+    <<: *public
+    ports: !reset []
+
+  relay:
+    <<: *public
+    ports: !reset []
+    # The image is built for x86 only; ARM servers run it through emulation (infra/deploy/setup.sh installs it).
+    platform: linux/amd64
+
+  core:
+    <<: *public
+    ports: !reset []
+    environment:
+      ALLOW_DEV_SECRETS: "false"
+      SERVICE_TOKEN_AGENT: ${SERVICE_TOKEN_AGENT:?set SERVICE_TOKEN_AGENT in .env}
+      EVENTS_HMAC_SECRET: ${EVENTS_HMAC_SECRET:?set EVENTS_HMAC_SECRET in .env}
+      # Caddy, then the web app's rewrites: two proxies before core, so rate limits see each visitor's address.
+      TRUST_PROXY: 2
+
+  agent:
+    <<: *public
+    ports: !reset []
+    environment:
+      ALLOW_DEV_SECRETS: "false"
+      SERVICE_TOKEN_AGENT: ${SERVICE_TOKEN_AGENT:?set SERVICE_TOKEN_AGENT in .env}
+      EVENTS_HMAC_SECRET: ${EVENTS_HMAC_SECRET:?set EVENTS_HMAC_SECRET in .env}
+      TRUST_PROXY: 2
+
+  demo:
+    <<: *public
+
+  web:
+    <<: *public
+    ports: !reset []
+
+volumes:
+  caddydata:
+  caddyconfig:

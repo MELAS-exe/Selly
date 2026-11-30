@@ -1,0 +1,19 @@
+{
+  "name": "@selly/money",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Minor-unit money arithmetic and formatting for ISO 4217 currencies",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@selly/config": "workspace:*"
+  }
+}
+

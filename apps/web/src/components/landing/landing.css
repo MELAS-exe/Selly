@@ -1,0 +1,660 @@
+@import url("https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=DM+Sans:ital,wght@0,300;0,400;0,500;1,400&display=swap");
+
+.theme-paper-vermilion {
+  --bg-paper: #f6f4f0;
+  --text-ink: #111111;
+  --accent-vermilion: #e3342f;
+  --line-faint: rgba(17, 17, 17, 0.12);
+  --line-strong: rgba(17, 17, 17, 0.8);
+
+  --font-serif: "Cormorant Garamond", serif;
+  --font-sans: "DM Sans", sans-serif;
+
+  background-color: var(--bg-paper);
+  color: var(--text-ink);
+  font-family: var(--font-sans);
+
+  /* Add paper texture via noise */
+  position: relative;
+}
+
+.theme-paper-vermilion::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.04'/%3E%3C/svg%3E");
+  pointer-events: none;
+  z-index: 50;
+  opacity: 0.8;
+}
+
+.pv-serif {
+  font-family: var(--font-serif);
+}
+
+.pv-sans {
+  font-family: var(--font-sans);
+}
+
+.pv-bg {
+  background-color: var(--bg-paper);
+}
+
+.pv-ink {
+  color: var(--text-ink);
+}
+
+.pv-vermilion {
+  color: var(--accent-vermilion);
+}
+
+.pv-bg-vermilion {
+  background-color: var(--accent-vermilion);
+}
+
+.pv-border-faint {
+  border-color: var(--line-faint);
+}
+
+.pv-border-strong {
+  border-color: var(--line-strong);
+}
+
+.pv-stamp {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
+  background-color: var(--accent-vermilion);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.5rem;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  transform: rotate(-12deg);
+}
+
+.pv-hairline-t {
+  border-top: 1px solid var(--line-faint);
+}
+.pv-hairline-b {
+  border-bottom: 1px solid var(--line-faint);
+}
+.pv-hairline-l {
+  border-left: 1px solid var(--line-faint);
+}
+.pv-hairline-r {
+  border-right: 1px solid var(--line-faint);
+}
+
+/*
+ * Animation utilities. Delays come from --d (set with the [--d:150ms] utility): Tailwind's
+ * delay-* classes only set transition-delay, so they never delayed these animations.
+ */
+@keyframes pv-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pv-reveal-line {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes pv-stamp-press {
+  0% {
+    opacity: 0;
+    transform: scale(1.5) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(0.9) rotate(-15deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-12deg);
+  }
+}
+
+@keyframes pv-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pv-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pv-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.animate-pv-fade-up {
+  animation: pv-fade-up var(--dur-hero) var(--ease-out-expo) var(--d, 0ms) both;
+}
+
+.animate-pv-line {
+  transform-origin: left;
+  animation: pv-reveal-line var(--dur-hero) var(--ease-out-expo) var(--d, 0ms) both;
+}
+
+.animate-pv-stamp {
+  animation: pv-stamp-press var(--dur-hero) var(--ease-snap) var(--d, 0ms) both;
+}
+
+/* Continuous: always paired with .motion-loop, which stops them under reduced motion. */
+.pv-spin {
+  animation: pv-spin 20s linear infinite;
+}
+
+.pv-pulse {
+  animation: pv-pulse 2s ease-in-out infinite;
+}
+
+/*
+ * Hero: the title lines turn in letter by letter, then roll over to their light green copy under the cursor
+ * (motion.ts). Until the script has split them they stay hidden (.split-wait), but never for more than 4 s.
+ */
+.hero-line {
+  display: block;
+}
+.flip-line {
+  position: relative;
+  width: fit-content;
+  margin-inline: auto;
+}
+.flip-alt {
+  position: absolute;
+  inset: 0;
+  color: #8aae4a;
+  visibility: hidden;
+}
+.flip-line .char {
+  backface-visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .split-wait {
+    visibility: hidden;
+    animation: split-safety 0s 4s forwards;
+  }
+}
+@keyframes split-safety {
+  to {
+    visibility: visible;
+  }
+}
+
+.hero-prop {
+  animation:
+    hero-prop var(--dur-hero) var(--ease-out-expo) var(--d, 0ms) both,
+    pv-float var(--float, 7s) ease-in-out calc(var(--d, 0ms) + var(--dur-hero)) infinite;
+}
+/* Held at its first frame until the picture has loaded (data-loaded, set in Landing.tsx). */
+.hero-prop:not([data-loaded]) {
+  animation-play-state: paused;
+}
+/* Each product slides in from its own side of the screen (--side: -1 left, 1 right). */
+@keyframes hero-prop {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--side, 1) * 70vw)) rotate(calc(var(--side, 1) * 12deg));
+  }
+}
+/* Starts and ends at rest, so the float picks up from the arrival without a jump. */
+@keyframes pv-float {
+  25% {
+    transform: translateY(-6px);
+  }
+  75% {
+    transform: translateY(6px);
+  }
+}
+
+/* Circular texts pause off screen (data-offscreen, set by an observer in Landing.tsx). */
+.pv-spin[data-offscreen] {
+  animation-play-state: paused;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* More motion: reading progress, the hero coming apart on scroll, the ticker, the quote lighting   */
+/* up word by word, arrows that nudge, lines that draw, the footer mark rising. Compositor only.     */
+/* ---------------------------------------------------------------------------------------------- */
+
+.scroll-progress {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 3px;
+  z-index: 60;
+  background: #8aae4a;
+  transform-origin: left;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+
+/* The ticker: two copies of the list, moved by half its width, forever (paused off screen). */
+.marquee-track {
+  animation: marquee 38s linear infinite;
+}
+.marquee-track[data-offscreen] {
+  animation-play-state: paused;
+}
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Arrows on the calls to action: a small forward nudge, then a rest. */
+.nudge {
+  animation: nudge 2.4s var(--ease-out-expo) infinite;
+}
+@keyframes nudge {
+  0%,
+  60%,
+  100% {
+    translate: 0;
+  }
+  30% {
+    translate: 5px;
+  }
+}
+
+/* The quote: words start faint and light up in reading order as it scrolls through. */
+.lit-quote {
+  view-timeline-name: --quote;
+}
+/* Words turn in on their X axis (motion.ts): a transform needs a box. */
+.lit {
+  display: inline-block;
+}
+
+@supports (animation-timeline: scroll()) {
+  .scroll-progress {
+    animation: progress linear both;
+    animation-timeline: scroll(root);
+  }
+
+  /* The hero comes apart as it leaves: lines rise at their own speed, products drift outwards,
+     the circle keeps turning. Separate properties (translate, rotate) so the entrances and the
+     float, which use transform, keep running. */
+  .hero-line {
+    animation: hero-out linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 80vh;
+  }
+  .hero-prop img {
+    animation: prop-out linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 80vh;
+  }
+  .hero-circle {
+    animation: circle-out linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 80vh;
+  }
+
+  .lit {
+    opacity: 0.18;
+    animation: lit linear both;
+    animation-timeline: --quote;
+    animation-range: cover calc(18% + var(--w) * 1.6%) cover calc(24% + var(--w) * 1.6%);
+  }
+
+  .step-line {
+    animation: draw-line linear both;
+    animation-timeline: view();
+    animation-range: entry 20% cover 40%;
+  }
+
+  .foot-mark {
+    animation: foot-rise linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 100%;
+  }
+
+  /* The ticker leans into the scroll: a hint of speed while the page moves. */
+  .marquee {
+    animation: marquee-in linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 30%;
+  }
+}
+
+@keyframes progress {
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes hero-out {
+  to {
+    translate: 0 calc(-40px - var(--i) * 30px);
+    opacity: 0.25;
+  }
+}
+@keyframes prop-out {
+  to {
+    translate: calc(var(--side, 1) * 70px) -90px;
+  }
+}
+@keyframes circle-out {
+  to {
+    rotate: 180deg;
+    translate: 0 -40px;
+  }
+}
+@keyframes lit {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes draw-line {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes foot-rise {
+  from {
+    opacity: 0;
+    translate: 0 24px;
+  }
+}
+@keyframes marquee-in {
+  from {
+    translate: -8% 0;
+  }
+}
+
+/* Calm versions: no movement (motion.ts builds no entrance under reduced motion). */
+@media (prefers-reduced-motion: reduce) {
+  .hero-prop,
+  .animate-pv-fade-up,
+  .animate-pv-stamp {
+    animation: pv-fade var(--dur-ui) linear var(--d, 0ms) both;
+  }
+  .animate-pv-stamp {
+    transform: rotate(-12deg);
+  }
+  .animate-pv-line,
+  .scroll-progress,
+  .hero-line,
+  .hero-circle,
+  .hero-prop img,
+  .step-line,
+  .marquee {
+    animation: none;
+  }
+  .scroll-progress {
+    display: none;
+  }
+  .lit {
+    animation: none;
+    opacity: 1;
+  }
+  .foot-mark {
+    animation-name: pv-fade;
+  }
+}
+
+.theme-paper-vermilion {
+  --text-ink: #173b32;
+  --accent-vermilion: #8aae4a;
+  --line-faint: rgba(23, 59, 50, 0.16);
+  --line-strong: rgba(23, 59, 50, 0.8);
+}
+.theme-paper-vermilion [class*="text-black"],
+.theme-paper-vermilion [class*="text-[#111"],
+.theme-paper-vermilion [class*="text-[#111111"] {
+  color: #173b32 !important;
+}
+.theme-paper-vermilion [class*="text-[#E3342F]"] {
+  color: #719541 !important;
+}
+.theme-paper-vermilion [class*="bg-[#E3342F]"] {
+  background-color: #8aae4a !important;
+}
+.theme-paper-vermilion [class*="hover:text-[#E3342F]"]:hover {
+  color: #719541 !important;
+}
+.theme-paper-vermilion header {
+  color: #173b32;
+}
+
+/* Header over a dark section (toggled from Landing.tsx) */
+.theme-paper-vermilion header[data-dark="true"] {
+  color: #f6f4f0;
+}
+.theme-paper-vermilion header[data-dark="true"] a:hover {
+  color: #a3c651 !important;
+}
+
+/* In-page links */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+.theme-paper-vermilion [id] {
+  scroll-margin-top: 5rem;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* The cursor (cursor.tsx): a dot and a trailing ring, mouse and trackpad only.                     */
+/* ---------------------------------------------------------------------------------------------- */
+
+.cursor-dot,
+.cursor-ring {
+  display: none;
+}
+.has-cursor .theme-paper-vermilion,
+.has-cursor .theme-paper-vermilion * {
+  cursor: none !important;
+}
+.has-cursor .cursor-dot,
+.has-cursor .cursor-ring {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+}
+.cursor-dot[data-visible],
+.cursor-ring[data-visible] {
+  opacity: 1;
+}
+.cursor-dot {
+  width: 8px;
+  height: 8px;
+  background: #173b32;
+  transition:
+    opacity var(--dur-ui) linear,
+    width var(--dur-ui) var(--ease-out-expo),
+    height var(--dur-ui) var(--ease-out-expo),
+    background-color var(--dur-ui) linear;
+}
+.cursor-ring {
+  width: 40px;
+  height: 40px;
+  border: 1px solid rgba(23, 59, 50, 0.45);
+  transition:
+    opacity var(--dur-ui) linear,
+    width 500ms var(--ease-out-expo),
+    height 500ms var(--ease-out-expo),
+    border-color var(--dur-ui) linear,
+    background-color var(--dur-ui) linear;
+}
+.cursor-dot[data-dark] {
+  background: #f6f4f0;
+}
+.cursor-ring[data-dark] {
+  border-color: rgba(246, 244, 240, 0.5);
+}
+/* Links and buttons: the ring swells and fills a little. */
+.cursor-ring[data-state="link"] {
+  width: 64px;
+  height: 64px;
+  border-color: #8aae4a;
+  background: rgba(138, 174, 74, 0.16);
+}
+.cursor-dot[data-state="link"] {
+  width: 4px;
+  height: 4px;
+}
+/* The hero titles: a big light green ring, the colour they roll over to. */
+.cursor-ring[data-state="flip"] {
+  width: 110px;
+  height: 110px;
+  border-color: #8aae4a;
+}
+.cursor-dot[data-state="flip"] {
+  background: #8aae4a;
+}
+/* The gallery: the ring is the lens (2 x LENS in cursor.tsx), the dot steps aside. */
+.cursor-ring[data-state="lens"] {
+  width: 160px;
+  height: 160px;
+  border-color: rgba(246, 244, 240, 0.85);
+  box-shadow: 0 0 0 1px rgba(23, 59, 50, 0.18);
+}
+.cursor-dot[data-state="lens"] {
+  width: 0;
+  height: 0;
+}
+
+/* Gallery: photos in grayscale where there is a cursor to paint their colour back; in colour on touch screens. */
+.gal-paint {
+  display: none;
+}
+.has-cursor .gal-img {
+  filter: grayscale(1);
+}
+.has-cursor .gal-paint {
+  display: block;
+  filter: url(#gal-goo);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* "Meet Selly": the outlined giant words behind, the sparks around Selly. */
+.meet-ghost-track {
+  font-size: clamp(6rem, 18vw, 16rem);
+  line-height: 0.9;
+  color: transparent;
+  -webkit-text-stroke: 1px rgba(246, 244, 240, 0.09);
+}
+.meet-spark {
+  position: absolute;
+  z-index: 1;
+  color: #8aae4a;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* The public header's menu on phones (site-header.tsx): three lines that turn into an X, and a     */
+/* panel over the whole screen whose links rise in one after the other.                             */
+/* ---------------------------------------------------------------------------------------------- */
+
+.site-burger-line {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 1.5px;
+  background: currentColor;
+  translate: -50% -50%;
+  transition:
+    transform 420ms var(--ease-out-expo),
+    opacity 200ms linear;
+}
+.site-burger-line:nth-child(1) {
+  transform: translateY(-7px);
+}
+.site-burger-line:nth-child(3) {
+  transform: translateY(7px);
+}
+.site-burger[data-open="true"] .site-burger-line:nth-child(1) {
+  transform: rotate(45deg);
+}
+.site-burger[data-open="true"] .site-burger-line:nth-child(2) {
+  opacity: 0;
+  transform: scaleX(0.2);
+}
+.site-burger[data-open="true"] .site-burger-line:nth-child(3) {
+  transform: rotate(-45deg);
+}
+
+/* The panel sits in the body, outside the page's .theme-paper-vermilion: it brings the fonts itself. */
+.site-menu {
+  --font-serif: "Cormorant Garamond", serif;
+  --font-sans: "DM Sans", sans-serif;
+  font-family: var(--font-sans);
+  clip-path: inset(0 0 100% 0);
+  visibility: hidden;
+  transition:
+    clip-path 520ms var(--ease-out-expo),
+    visibility 0s linear 520ms;
+}
+.site-menu[data-open="true"] {
+  clip-path: inset(0 0 0 0);
+  visibility: visible;
+  transition: clip-path 520ms var(--ease-out-expo);
+}
+.site-menu-item {
+  opacity: 0;
+  translate: 0 18px;
+}
+.site-menu[data-open="true"] .site-menu-item {
+  animation: site-menu-in 600ms var(--ease-out-expo) calc(140ms + var(--i, 0) * 60ms) both;
+}
+@keyframes site-menu-in {
+  from {
+    opacity: 0;
+    translate: 0 18px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .site-burger-line,
+  .site-menu,
+  .site-menu[data-open="true"] {
+    transition: none;
+  }
+  .site-menu[data-open="true"] .site-menu-item {
+    animation: none;
+    opacity: 1;
+    translate: 0 0;
+  }
+}

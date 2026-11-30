@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.next/
+.turbo/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+
+# Keys of the local fake wallets (pnpm dev:testwallet)
+.testwallet.json
+# Local leftovers of the demo shop (apps/core/scripts/demo-shop.mts): candidate photos, sign-in notes
+.demo-shop/
