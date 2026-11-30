@@ -1,7 +1,7 @@
 'use client';
 
 // Ordering straight from the cart (architecture.md 6.2, without the chat): who and where, a quote from core with
-// the delivery fee and the amount in sats, then the order and its invoice, and the payment page. Prices come from
+// the delivery fee, then the order, and the payment page (Stripe Checkout, see checkout-live.tsx). Prices come from
 // core only: the total sent back must be the quoted one, or core answers PRICE_CHANGED with the new one.
 
 import { useEffect, useId, useState } from 'react';
@@ -30,7 +30,7 @@ export function CartCheckout({
   delivery: Delivery;
   onBack: () => void;
 }) {
-  const { money, sats } = useMoney();
+  const { money } = useMoney();
   const t = useT();
   const ids = { name: useId(), phone: useId(), zone: useId(), address: useId(), note: useId() };
   const pickup = delivery.pickup.available;
@@ -166,12 +166,15 @@ export function CartCheckout({
           autoComplete="tel"
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
-          placeholder="77 123 45 67"
+          placeholder="+1 555 123 4567"
           aria-invalid={phone.trim() !== '' && !e164}
         />
         {phone.trim() !== '' && !e164 && (
           <p className="mt-1 text-[0.9375rem] text-d-alert">
-            Exemple : 77 123 45 67 ou +221 77 123 45 67.
+            {t(
+              'Indiquez l’indicatif du pays, par exemple +33 6 12 34 56 78.',
+              'Include the country code, for example +1 555 123 4567.',
+            )}
           </p>
         )}
 
@@ -202,7 +205,7 @@ export function CartCheckout({
                   {z.label}
                 </span>
                 <span className="tnum text-d-ink-soft">
-                  {z.fee.amount ? money(z.fee) : t('Offerte', 'Free')}
+                  {z.fee.amount ? money(z.fee.amount, z.fee.currency) : t('Offerte', 'Free')}
                 </span>
               </label>
             ))}
@@ -251,28 +254,35 @@ export function CartCheckout({
           maxLength={300}
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          placeholder="Appeler avant de passer"
+          placeholder={t('Appeler avant de passer', 'Call before coming')}
         />
       </div>
 
       <div className="border-t border-d-hairline p-5">
         {quote ? (
           <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-[0.9375rem]">
-            <dt className="text-d-ink-soft">Sous-total</dt>
-            <dd className="tnum text-right">{money(quote.subtotal)}</dd>
+            <dt className="text-d-ink-soft">{t('Sous-total', 'Subtotal')}</dt>
+            <dd className="tnum text-right">
+              {money(quote.subtotal.amount, quote.subtotal.currency)}
+            </dd>
             <dt className="text-d-ink-soft">{t('Livraison', 'Delivery')}</dt>
             <dd className="tnum text-right">
-              {quote.delivery_fee.amount ? money(quote.delivery_fee) : t('Offerte', 'Free')}
+              {quote.delivery_fee.amount
+                ? money(quote.delivery_fee.amount, quote.delivery_fee.currency)
+                : t('Offerte', 'Free')}
             </dd>
             {quote.discount.amount > 0 && (
               <>
                 <dt className="text-d-ink-soft">{t('Remise', 'Discount')}</dt>
-                <dd className="tnum text-right">−{money(quote.discount)}</dd>
+                <dd className="tnum text-right">
+                  −{money(quote.discount.amount, quote.discount.currency)}
+                </dd>
               </>
             )}
             <dt className="mt-2 font-semibold">Total</dt>
-            <dd className="sf-figure mt-1 text-right text-3xl">{money(quote.total)}</dd>
-            <dd className="col-span-2 text-right text-d-ink-soft">≈ {sats(quote.total_sat)}</dd>
+            <dd className="sf-figure mt-1 text-right text-3xl">
+              {money(quote.total.amount, quote.total.currency)}
+            </dd>
           </dl>
         ) : (
           where && (

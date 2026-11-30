@@ -275,8 +275,9 @@ export function salvageTextToolCalls(
   let rest = text;
   let from = 0;
   for (;;) {
-    const at = rest.indexOf('{"name"', from);
-    if (at < 0) break;
+    const next = rest.slice(from).search(/\{"name"/);
+    if (next < 0) break;
+    const at = from + next;
     const end = matchingBrace(rest, at);
     if (end < 0) break;
     let parsed: { name?: unknown; arguments?: unknown; parameters?: unknown } | null = null;

@@ -1,16 +1,20 @@
-// Wire types of the vendor dashboard (docs/api.json). Shared ones come from lib/: storefront types, the chat
-// widget's message, and the shop, wallet and plans of the onboarding.
+// Wire types of the vendor dashboard (.kiro/specs/stripe-email-auth/design.md). Shared ones come from lib/: storefront
+// types, the chat widget's message, and the shop, payouts and plans.
 import type { ChatMessage } from '@/lib/chat-types';
-import type { Image, Money, Options, OrderStatus } from '@/lib/types';
+import type { Image, Options, OrderStatus } from '@/lib/types';
 import type {
+  PayoutsStatus,
   Plan,
   PlanId,
+  PriceMoney,
   SubscriptionState,
   Vendor as VendorBase,
-  Wallet,
 } from '@/lib/vendor-types';
 
-export type { ChatMessage, Image, Money, Options, OrderStatus, Plan, PlanId, Wallet };
+/** Integer minor units plus an ISO 4217 code. */
+export type Money = PriceMoney;
+
+export type { ChatMessage, Image, Options, OrderStatus, PayoutsStatus, Plan, PlanId };
 
 import type { HeroTexts } from '@/lib/hero';
 
@@ -37,7 +41,7 @@ export interface DeliveryZone {
 
 export interface Vendor extends VendorBase {
   settings: {
-    pricing_currency: 'XOF' | 'SAT';
+    currency?: string;
     delivery?: {
       zones: DeliveryZone[];
       pickup: { available: boolean; address_text: string | null };
@@ -52,7 +56,7 @@ export interface Vendor extends VendorBase {
     };
     alerts: {
       web_push: boolean;
-      /** address: confirmed, gets alerts; pending_address: waiting for its code. Missing on an older core. */
+      /** address: confirmed, gets alerts; pending_address: waiting for its code. */
       email?: { enabled: boolean; address: string | null; pending_address: string | null };
     };
     branding?: Branding;
@@ -70,13 +74,12 @@ export interface VendorOrder {
   status: OrderStatus;
   attention: 'paid_without_stock' | 'paid_twice' | null;
   channel: 'web' | 'whatsapp' | 'instagram';
-  customer: { display_name: string; phone_e164: string | null };
+  customer: { display_name: string; phone_e164: string | null; email?: string | null };
   items: { title: string; options: Options; quantity: number; unit_price: Money }[];
   subtotal: Money;
   delivery_fee: Money;
   discount: Money;
   total: Money;
-  total_sat: number;
   delivery: {
     method: 'delivery' | 'pickup';
     zone_id: string | null;
@@ -180,22 +183,20 @@ export interface SubscriptionView {
   actions: ('start_trial' | 'renew' | 'upgrade' | 'downgrade' | 'resume')[];
 }
 
-export interface SubscriptionInvoice {
+/** One payment of the plan, through Stripe Checkout (GET /vendors/me/subscription/payments). */
+export interface SubscriptionPayment {
   id: string;
-  status: 'pending' | 'settled' | 'expired' | 'cancelled';
+  status: 'pending' | 'paid' | 'expired' | 'cancelled';
   plan_id: PlanId;
   months: number;
-  list_price_sat: number;
-  credit_sat: number;
-  amount_sat: number;
-  bolt11: string;
-  lightning_uri: string;
-  description: string;
-  expires_at: string;
+  list_price: Money;
+  credit: Money;
+  amount: Money;
+  checkout_url: string | null;
   created_at: string;
-  covers: { from: string; to: string };
-  settled_at: string | null;
-  qr_svg?: string;
+  paid_at: string | null;
+  period_start: string;
+  period_end: string;
 }
 
 export type DashboardPeriod = 'today' | '7d' | '30d' | 'year';
@@ -203,18 +204,13 @@ export type DashboardPeriod = 'today' | '7d' | '30d' | 'year';
 export interface DashboardMetrics {
   period: DashboardPeriod;
   orders: { created: number; paid: number; fulfilled: number; pending: number; expired: number };
-  revenue: { xof: number; sat: number };
-  revenue_previous: { xof: number; sat: number };
+  /** Paid sales in the shop's currency, minor units. */
+  revenue: Money;
+  revenue_previous: Money;
   low_stock: { variant_id: string; title: string; options: Options; available: number }[];
   chats_waiting: number;
   agent_turns: number;
-  series: { date: string; orders: number; revenue_xof: number }[];
-}
-
-export interface BtcXofRate {
-  xof_per_btc: number;
-  xof_per_sat: number;
-  quoted_at: string;
+  series: { date: string; orders: number; revenue: number }[];
 }
 
 export interface Upload {

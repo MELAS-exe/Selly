@@ -21,7 +21,7 @@ export interface PlanLimits {
   agent_turns_per_month: number;
   drafts_per_month: number;
   voice_notes: boolean;
-  nostr_dm_alerts: boolean;
+  email_alerts: boolean;
   powered_by_badge: boolean;
 }
 
@@ -30,7 +30,7 @@ const NO_LIMITS: PlanLimits = {
   agent_turns_per_month: 0,
   drafts_per_month: 0,
   voice_notes: false,
-  nostr_dm_alerts: false,
+  email_alerts: false,
   powered_by_badge: true,
 };
 

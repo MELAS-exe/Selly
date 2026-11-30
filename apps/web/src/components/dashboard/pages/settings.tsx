@@ -1,8 +1,9 @@
 'use client';
 
-// Réglages: what PATCH /vendors/me and the category routes accept (docs/api.json). HANDOVER.md listed the branding
+// Settings: what PATCH /vendors/me and the category routes accept (docs/api.json). HANDOVER.md listed the branding
 // and categories screens as missing; delivery zones, the assistant's tone and bargaining live here too.
 
+import { currencyExponent, toMinor } from '@selly/money';
 import {
   type CSSProperties,
   type FormEvent,
@@ -13,7 +14,6 @@ import {
 } from 'react';
 import { storefrontStyle, usableBackground } from '@/lib/brand-colors';
 import { ApiError } from '@/lib/browser-api';
-import { toE164 } from '@/lib/format';
 import {
   DEFAULT_CTA,
   DEFAULT_TITLE,
@@ -22,12 +22,14 @@ import {
   type HeroTexts,
   heroCopy,
 } from '@/lib/hero';
-import { uploadImages, useDashboard, useResource } from '../data';
-import { fmtXof } from '../format';
+import { toE164 } from '@/lib/onboarding';
+import { useT } from '../../lang';
+import { uploadImages, useDashboard } from '../data';
+import { fmtMoney } from '../format';
 import { ImagePlus, Plus, ShoppingBag, X } from '../icons';
 import { PushToggle } from '../push';
-import type { Category, DeliveryZone, Vendor } from '../types';
-import { Loading, PageTitle, PanelHead } from '../ui';
+import type { DeliveryZone, Vendor } from '../types';
+import { InfoRow, Loading, PageTitle, PanelHead } from '../ui';
 
 function Section({
   title,
@@ -42,6 +44,7 @@ function Section({
   busy?: boolean;
   children: ReactNode;
 }) {
+  const t = useT();
   return (
     <section className="panel">
       <PanelHead title={title} sub={sub} />
@@ -56,7 +59,7 @@ function Section({
         {onSubmit && (
           <div className="modal-actions">
             <button type="submit" className="button primary small" disabled={busy}>
-              Enregistrer
+              {t('Enregistrer', 'Save')}
             </button>
           </div>
         )}
@@ -75,16 +78,20 @@ const slugify = (s: string) =>
     .slice(0, 40) || 'zone';
 
 export function Settings() {
+  const t = useT();
   const { vendor, mutate } = useDashboard();
   if (!vendor) return <Loading rows={6} />;
   return (
     <>
       <PageTitle
-        eyebrow="Votre compte · boutique"
-        title="Réglages"
-        description="Ce que voient vos clients, et comment l’assistant leur répond."
+        eyebrow={t('Votre compte · boutique', 'Your account · shop')}
+        title={t('Réglages', 'Settings')}
+        description={t(
+          'Ce que voient vos clients, et comment l’assistant leur répond.',
+          'What your customers see, and how the assistant answers them.',
+        )}
       />
-      <div className="wallet-page-grid">
+      <div className="page-grid">
         <BrandingSection vendor={vendor} save={mutate} />
         <ShopSection vendor={vendor} save={mutate} />
         <DeliverySection vendor={vendor} save={mutate} />
@@ -100,65 +107,119 @@ type Save = ReturnType<typeof useDashboard>['mutate'];
 const patch = (save: Save, body: unknown, done: string) =>
   save('/vendors/me', { method: 'PATCH', body }, done).catch(() => {});
 
+const LOCALES: [string, string][] = [
+  ['en-US', 'English (US)'],
+  ['en-GB', 'English (UK)'],
+  ['fr-FR', 'Français'],
+];
+
 function ShopSection({ vendor, save }: { vendor: Vendor; save: Save }) {
-  const [phone, setPhone] = useState(vendor.contact_whatsapp_e164 ?? '');
+  const t = useT();
+  const [phone, setPhone] = useState(vendor.contact_phone_e164 ?? '');
+  const [locale, setLocale] = useState(vendor.locale);
   const first = vendor.settings.hours?.[0];
-  const [days, setDays] = useState(first?.days ?? 'lun-sam');
+  const defaultDays = t('lun-ven', 'Mon-Fri');
+  const [days, setDays] = useState(first?.days ?? defaultDays);
   const [open, setOpen] = useState(first?.open ?? '09:00');
   const [close, setClose] = useState(first?.close ?? '19:00');
   const e164 = phone.trim() ? toE164(phone) : null;
   const bad = phone.trim() !== '' && !e164;
   return (
     <Section
-      title="Contact et horaires"
+      title={t('Boutique, contact et horaires', 'Shop, contact and hours')}
       sub={vendor.store_url.replace(/^https?:\/\//, '')}
       onSubmit={() =>
         !bad &&
         patch(
           save,
           {
-            contact_whatsapp_e164: e164,
-            settings: { hours: [{ days: days.trim() || 'lun-sam', open, close }] },
+            contact_phone_e164: e164,
+            locale,
+            settings: { hours: [{ days: days.trim() || defaultDays, open, close }] },
           },
-          'Contact et horaires enregistrés.',
+          t('Réglages de la boutique enregistrés.', 'Shop settings saved.'),
         )
       }
     >
-      <label className="form-label" htmlFor="s-wa">
-        WhatsApp, quand l’assistant passe la main
+      <label className="form-label" htmlFor="s-lang">
+        {t('Langue de la boutique et du tableau de bord', 'Language of the shop and the dashboard')}
+      </label>
+      <select
+        id="s-lang"
+        className="form-control"
+        value={locale}
+        onChange={(e) => setLocale(e.target.value)}
+      >
+        {LOCALES.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+        {!LOCALES.some(([value]) => value === locale) && <option value={locale}>{locale}</option>}
+      </select>
+      <div className="info-list" style={{ padding: 0, marginTop: 14 }}>
+        <InfoRow label={t('Devise', 'Currency')} value={vendor.currency} />
+      </div>
+      <p className="form-hint">
+        {vendor.currency_locked
+          ? t(
+              'Les prix, les commandes et les ventes sont dans cette devise. Elle ne peut plus changer : la boutique a déjà des produits.',
+              'Prices, orders and sales use this currency. It can no longer change: the shop already has products.',
+            )
+          : t(
+              'Les prix, les commandes et les ventes sont dans cette devise. Choisissez-la avant d’ajouter votre premier produit.',
+              'Prices, orders and sales use this currency. It is fixed once you add your first product.',
+            )}
+      </p>
+      <label className="form-label" htmlFor="s-phone">
+        {t(
+          'Téléphone de contact, quand l’assistant passe la main',
+          'Contact phone, for when the assistant hands over',
+        )}
       </label>
       <input
-        id="s-wa"
+        id="s-phone"
         className="form-control"
         type="tel"
         value={phone}
         onChange={(e) => setPhone(e.target.value)}
-        placeholder="77 123 45 67"
+        placeholder="+1 415 555 0123"
+        autoComplete="tel"
         aria-invalid={bad}
       />
-      {bad && <p className="form-error">Numéro invalide. Exemple : +221 77 123 45 67.</p>}
+      {bad && (
+        <p className="form-error">
+          {t(
+            'Numéro invalide. Écrivez-le avec l’indicatif du pays, par exemple +33 6 12 34 56 78.',
+            'Invalid number. Include the country code, for example +1 415 555 0123.',
+          )}
+        </p>
+      )}
       <div className="form-label" style={{ marginBottom: 0 }}>
-        Horaires, que l’assistant donne aux clients
+        {t(
+          'Horaires, que l’assistant donne aux clients',
+          'Opening hours, which the assistant gives to customers',
+        )}
       </div>
       <div className="hours-grid">
         <input
           className="form-control"
-          aria-label="Jours"
+          aria-label={t('Jours', 'Days')}
           maxLength={30}
           value={days}
           onChange={(e) => setDays(e.target.value)}
-          placeholder="lun-sam"
+          placeholder={defaultDays}
         />
         <input
           className="form-control"
-          aria-label="Ouverture"
+          aria-label={t('Ouverture', 'Opening')}
           type="time"
           value={open}
           onChange={(e) => setOpen(e.target.value)}
         />
         <input
           className="form-control"
-          aria-label="Fermeture"
+          aria-label={t('Fermeture', 'Closing')}
           type="time"
           value={close}
           onChange={(e) => setClose(e.target.value)}
@@ -169,10 +230,22 @@ function ShopSection({ vendor, save }: { vendor: Vendor; save: Save }) {
 }
 
 /** A zone name as the assistant matches it: no accents, no case, single spaces. */
-const zoneKey = (label: string) => slugify(label.replace(/s+/g, ' ').trim());
+const zoneKey = (label: string) => slugify(label.replace(/\s+/g, ' ').trim());
+
+/** "4.50" in the shop's currency as minor units; empty is free; null when it cannot be read. */
+function parseFee(input: string, currency: string): number | null {
+  if (!input.trim()) return 0;
+  try {
+    return toMinor(input.trim().replace(',', '.'), currency);
+  } catch {
+    return null;
+  }
+}
 
 function DeliverySection({ vendor, save }: { vendor: Vendor; save: Save }) {
+  const t = useT();
   const d = vendor.settings.delivery;
+  const currency = vendor.currency;
   const [zones, setZones] = useState<DeliveryZone[]>(d?.zones ?? []);
   const [pickup, setPickup] = useState(d?.pickup.available ?? false);
   const [address, setAddress] = useState(d?.pickup.address_text ?? '');
@@ -183,10 +256,14 @@ function DeliverySection({ vendor, save }: { vendor: Vendor; save: Save }) {
   for (const z of zones) count.set(zoneKey(z.label), (count.get(zoneKey(z.label)) ?? 0) + 1);
   const doubled = [...count.values()].some((n) => n > 1);
   const taken = label.trim() !== '' && count.has(zoneKey(label));
+  const minorFee = parseFee(fee, currency);
   return (
     <Section
-      title="Livraison"
-      sub="Les frais que l’assistant ajoute au total"
+      title={t('Livraison', 'Delivery')}
+      sub={t(
+        'Les frais que l’assistant ajoute au total',
+        'The fees the assistant adds to the total',
+      )}
       busy={doubled}
       onSubmit={() =>
         !doubled &&
@@ -200,25 +277,25 @@ function DeliverySection({ vendor, save }: { vendor: Vendor; save: Save }) {
               },
             },
           },
-          'Livraison enregistrée.',
+          t('Livraison enregistrée.', 'Delivery saved.'),
         )
       }
     >
       {zones.length > 0 ? (
-        <div className="zone-list" aria-label="Zones de livraison">
+        <div className="zone-list" aria-label={t('Zones de livraison', 'Delivery zones')}>
           {zones.map((z) => {
             const twice = (count.get(zoneKey(z.label)) ?? 0) > 1;
             return (
               <div className={`zone-row${twice ? ' doubled' : ''}`} key={z.id}>
                 <span>
                   {z.label}
-                  {twice && <em>en double</em>}
+                  {twice && <em>{t('en double', 'duplicate')}</em>}
                 </span>
-                <b>{z.fee.amount ? fmtXof(z.fee.amount) : 'Offerte'}</b>
+                <b>{z.fee.amount ? fmtMoney(z.fee) : t('Offerte', 'Free')}</b>
                 <button
                   type="button"
                   className="button small ghost"
-                  aria-label={`Retirer ${z.label}`}
+                  aria-label={t(`Retirer ${z.label}`, `Remove ${z.label}`)}
                   onClick={() => setZones((all) => all.filter((x) => x.id !== z.id))}
                 >
                   <X size={12} />
@@ -228,18 +305,25 @@ function DeliverySection({ vendor, save }: { vendor: Vendor; save: Save }) {
           })}
         </div>
       ) : (
-        <p className="form-hint">Aucune zone : ajoutez les quartiers où vous livrez.</p>
+        <p className="form-hint">
+          {t(
+            'Aucune zone : ajoutez les zones où vous livrez.',
+            'No zone yet: add the areas you deliver to.',
+          )}
+        </p>
       )}
       {doubled && (
         <p className="form-error">
-          Une zone apparaît deux fois avec des frais différents. Retirez celle qui n’est plus bonne
-          pour enregistrer.
+          {t(
+            'Une zone apparaît deux fois avec des frais différents. Retirez celle qui n’est plus bonne pour enregistrer.',
+            'A zone appears twice with different fees. Remove the wrong one to save.',
+          )}
         </p>
       )}
       <div className="zone-add">
         <div>
           <label className="form-label" htmlFor="z-label">
-            Zone
+            {t('Zone', 'Zone')}
           </label>
           <input
             id="z-label"
@@ -247,47 +331,58 @@ function DeliverySection({ vendor, save }: { vendor: Vendor; save: Save }) {
             maxLength={60}
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="Ex. Mermoz"
+            placeholder={t('Ex. Centre-ville', 'E.g. Downtown')}
             aria-invalid={taken}
             aria-describedby={taken ? 'z-taken' : undefined}
           />
         </div>
         <div>
           <label className="form-label" htmlFor="z-fee">
-            Frais (FCFA)
+            {t('Frais', 'Fee')} ({currency})
           </label>
           <input
             id="z-fee"
             className="form-control"
-            type="number"
-            inputMode="numeric"
-            min="0"
+            type="text"
+            inputMode="decimal"
             value={fee}
             onChange={(e) => setFee(e.target.value)}
-            placeholder="Ex. 1500"
+            placeholder={currencyExponent(currency) === 0 ? '500' : '4.50'}
+            aria-invalid={minorFee === null}
           />
         </div>
         <button
           type="button"
           className="button small"
-          disabled={!label.trim() || taken || zones.length >= 20}
+          disabled={!label.trim() || taken || zones.length >= 20 || minorFee === null}
           onClick={() => {
             let id = slugify(label);
             while (zones.some((z) => z.id === id)) id = `${id}-2`.slice(0, 40);
             setZones((all) => [
               ...all,
-              { id, label: label.trim(), fee: { amount: Number(fee) || 0, currency: 'XOF' } },
+              { id, label: label.trim(), fee: { amount: minorFee ?? 0, currency } },
             ]);
             setLabel('');
             setFee('');
           }}
         >
-          <Plus size={12} /> Ajouter
+          <Plus size={12} /> {t('Ajouter', 'Add')}
         </button>
       </div>
+      {minorFee === null && (
+        <p className="form-error">
+          {t(
+            `Entrez un montant en ${currency}, sans symbole.`,
+            `Enter an amount in ${currency}, without a symbol.`,
+          )}
+        </p>
+      )}
       {taken && (
         <p className="form-error" id="z-taken">
-          Cette zone existe déjà. Retirez-la d’abord pour changer ses frais.
+          {t(
+            'Cette zone existe déjà. Retirez-la d’abord pour changer ses frais.',
+            'This zone already exists. Remove it first to change its fee.',
+          )}
         </p>
       )}
       <label className="form-label" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -297,16 +392,16 @@ function DeliverySection({ vendor, save }: { vendor: Vendor; save: Save }) {
           onChange={(e) => setPickup(e.target.checked)}
           style={{ accentColor: '#173b32' }}
         />
-        Retrait possible à la boutique
+        {t('Retrait possible à la boutique', 'Pickup available at the shop')}
       </label>
       {pickup && (
         <input
           className="form-control"
-          aria-label="Adresse de retrait"
+          aria-label={t('Adresse de retrait', 'Pickup address')}
           maxLength={200}
           value={address}
           onChange={(e) => setAddress(e.target.value)}
-          placeholder="Marché HLM, cantine 12"
+          placeholder={t('12 rue du Marché', '12 Market Street')}
         />
       )}
     </Section>
@@ -314,6 +409,7 @@ function DeliverySection({ vendor, save }: { vendor: Vendor; save: Save }) {
 }
 
 function AgentSection({ vendor, save }: { vendor: Vendor; save: Save }) {
+  const t = useT();
   const a = vendor.settings.agent;
   const [enabled, setEnabled] = useState(a.enabled);
   const [tone, setTone] = useState(a.tone);
@@ -321,8 +417,11 @@ function AgentSection({ vendor, save }: { vendor: Vendor; save: Save }) {
   const [max, setMax] = useState(String(a.negotiation?.max_discount_pct ?? 5));
   return (
     <Section
-      title="Assistant"
-      sub="L’assistant répond aux clients sur votre boutique"
+      title={t('Assistant', 'Assistant')}
+      sub={t(
+        'L’assistant répond aux clients sur votre boutique',
+        'The assistant answers customers in your shop',
+      )}
       onSubmit={() =>
         patch(
           save,
@@ -338,7 +437,7 @@ function AgentSection({ vendor, save }: { vendor: Vendor; save: Save }) {
               },
             },
           },
-          'Assistant enregistré.',
+          t('Assistant enregistré.', 'Assistant saved.'),
         )
       }
     >
@@ -349,10 +448,10 @@ function AgentSection({ vendor, save }: { vendor: Vendor; save: Save }) {
           onChange={(e) => setEnabled(e.target.checked)}
           style={{ accentColor: '#173b32' }}
         />
-        Assistant actif
+        {t('Assistant actif', 'Assistant on')}
       </label>
       <label className="form-label" htmlFor="a-tone">
-        Ton
+        {t('Ton', 'Tone')}
       </label>
       <select
         id="a-tone"
@@ -360,11 +459,13 @@ function AgentSection({ vendor, save }: { vendor: Vendor; save: Save }) {
         value={tone}
         onChange={(e) => setTone(e.target.value as typeof tone)}
       >
-        <option value="friendly">Chaleureux (tutoiement possible)</option>
-        <option value="formal">Poli (vouvoiement)</option>
+        <option value="friendly">
+          {t('Chaleureux (tutoiement possible)', 'Friendly and relaxed')}
+        </option>
+        <option value="formal">{t('Poli (vouvoiement)', 'Polite and formal')}</option>
       </select>
       <label className="form-label" htmlFor="a-neg">
-        Marchandage
+        {t('Marchandage', 'Haggling')}
       </label>
       <select
         id="a-neg"
@@ -372,13 +473,20 @@ function AgentSection({ vendor, save }: { vendor: Vendor; save: Save }) {
         value={mode}
         onChange={(e) => setMode(e.target.value as typeof mode)}
       >
-        <option value="fixed">Prix fixes : l’assistant ne baisse pas</option>
-        <option value="allow">Remise possible, jusqu’à une limite</option>
+        <option value="fixed">
+          {t(
+            'Prix fixes : l’assistant ne baisse pas',
+            'Fixed prices: the assistant does not lower them',
+          )}
+        </option>
+        <option value="allow">
+          {t('Remise possible, jusqu’à une limite', 'Discount allowed, up to a limit')}
+        </option>
       </select>
       {mode === 'allow' && (
         <>
           <label className="form-label" htmlFor="a-max">
-            Remise maximale (%)
+            {t('Remise maximale (%)', 'Maximum discount (%)')}
           </label>
           <input
             id="a-max"
@@ -434,6 +542,7 @@ function PicturePicker({
   onError: (message: string) => void;
   wide?: boolean;
 }) {
+  const t = useT();
   const input = useRef<HTMLInputElement>(null);
   return (
     <div className="picture-field">
@@ -453,13 +562,16 @@ function PicturePicker({
               e.target.value = '';
               if (!f) return;
               if (!IMAGE_TYPES.includes(f.type))
-                return onError('Choisissez une photo JPEG, PNG ou WebP.');
-              if (f.size > MAX_IMAGE_BYTES) return onError('Cette photo dépasse 8 Mo.');
+                return onError(
+                  t('Choisissez une photo JPEG, PNG ou WebP.', 'Choose a JPEG, PNG or WebP photo.'),
+                );
+              if (f.size > MAX_IMAGE_BYTES)
+                return onError(t('Cette photo dépasse 8 Mo.', 'This photo is over 8 MB.'));
               onPick({ key: null, url: URL.createObjectURL(f), file: f });
             }}
           />
           <button type="button" className="button small" onClick={() => input.current?.click()}>
-            {pic.url ? 'Changer' : 'Choisir une image'}
+            {pic.url ? t('Changer', 'Change') : t('Choisir une image', 'Choose an image')}
           </button>
           {pic.url && (
             <button
@@ -467,7 +579,7 @@ function PicturePicker({
               className="button small ghost"
               onClick={() => onPick({ key: null, url: null, file: null })}
             >
-              Retirer
+              {t('Retirer', 'Remove')}
             </button>
           )}
         </span>
@@ -482,6 +594,7 @@ function PicturePicker({
  * uploaded on save; core resizes them and strips their metadata before anything is stored.
  */
 function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
+  const t = useT();
   const { request, flash, demo } = useDashboard();
   const b = vendor.settings.branding;
   const [name, setName] = useState(vendor.display_name);
@@ -535,11 +648,15 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
             },
           },
         },
-        'Identité et apparence enregistrées.',
+        t('Identité et apparence enregistrées.', 'Name and appearance saved.'),
       );
     } catch (err) {
       // mutate already shows core's refusals; an upload that failed before it says so here.
-      if (!(err instanceof ApiError)) flash('L’envoi de l’image a échoué. Réessayez.', 'error');
+      if (!(err instanceof ApiError))
+        flash(
+          t('L’envoi de l’image a échoué. Réessayez.', 'The image failed to upload. Try again.'),
+          'error',
+        );
     } finally {
       setBusy(false);
     }
@@ -548,8 +665,11 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
   return (
     <section className="panel identity-panel">
       <PanelHead
-        title="Identité et apparence"
-        sub="Le nom, le logo, les couleurs et le bandeau que voient vos clients"
+        title={t('Identité et apparence', 'Name and appearance')}
+        sub={t(
+          'Le nom, le logo, les couleurs et le bandeau que voient vos clients',
+          'The name, logo, colors and banner your customers see',
+        )}
       />
       <div className="identity-layout">
         <form
@@ -560,7 +680,7 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
           }}
         >
           <label className="form-label" htmlFor="s-name">
-            Nom de la boutique
+            {t('Nom de la boutique', 'Shop name')}
           </label>
           <input
             id="s-name"
@@ -573,7 +693,10 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
           />
           <PicturePicker
             label="Logo"
-            hint="Carré de préférence. Il s’affiche à côté du nom, en haut de la boutique."
+            hint={t(
+              'Carré de préférence. Il s’affiche à côté du nom, en haut de la boutique.',
+              'Square works best. It shows next to the name, at the top of the shop.',
+            )}
             pic={logo}
             onPick={setLogo}
             onError={(m) => flash(m, 'error')}
@@ -581,9 +704,9 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
           <div className="color-grid">
             {(
               [
-                ['Couleur principale', primary, setPrimary],
-                ['Couleur d’accent', accent, setAccent],
-                ['Fond de la boutique', background, setBackground],
+                [t('Couleur principale', 'Main color'), primary, setPrimary],
+                [t('Couleur d’accent', 'Accent color'), accent, setAccent],
+                [t('Fond de la boutique', 'Shop background'), background, setBackground],
               ] as const
             ).map(([label, value, set]) => (
               <label key={label} className="form-label" style={{ display: 'grid', gap: 8 }}>
@@ -610,18 +733,20 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
           </div>
           {darkBackground ? (
             <p className="form-error">
-              Ce fond est trop foncé : le texte de la boutique ne serait plus lisible. Choisissez
-              une couleur plus claire, sinon la boutique garde son fond actuel.
+              {t(
+                'Ce fond est trop foncé : le texte de la boutique ne serait plus lisible. Choisissez une couleur plus claire, sinon la boutique garde son fond actuel.',
+                'This background is too dark: the shop’s text would be hard to read. Choose a lighter color, or the shop keeps its current background.',
+              )}
             </p>
           ) : (
             background.toLowerCase() !== PAPER && (
               <button type="button" className="text-link" onClick={() => setBackground(PAPER)}>
-                Revenir au fond d’origine
+                {t('Revenir au fond d’origine', 'Back to the original background')}
               </button>
             )
           )}
           <label className="form-label" htmlFor="b-banner">
-            Message du bandeau, facultatif
+            {t('Message du bandeau, facultatif', 'Banner message, optional')}
           </label>
           <input
             id="b-banner"
@@ -629,12 +754,12 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
             maxLength={140}
             value={banner}
             onChange={(e) => setBanner(e.target.value)}
-            placeholder="Livraison offerte dès 30 000 FCFA"
+            placeholder={t('Livraison offerte dès 50 €', 'Free delivery over $50')}
           />
           {banner.trim() && (
             <>
               <label className="form-label" htmlFor="b-href">
-                Lien du message, facultatif
+                {t('Lien du message, facultatif', 'Message link, optional')}
               </label>
               <input
                 id="b-href"
@@ -647,25 +772,30 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
             </>
           )}
           <PicturePicker
-            label="Image du bandeau, facultative"
-            hint="Une image large (par exemple 1600 × 600) en haut de la page d’accueil de la boutique."
+            label={t('Image du bandeau, facultative', 'Banner image, optional')}
+            hint={t(
+              'Une image large (par exemple 1600 × 600) en haut de la page d’accueil de la boutique.',
+              'A wide image (for example 1600 × 600) at the top of the shop’s home page.',
+            )}
             pic={cover}
             onPick={setCover}
             onError={(m) => flash(m, 'error')}
             wide
           />
           <fieldset className="hero-fields">
-            <legend className="form-label">Accueil de la boutique</legend>
+            <legend className="form-label">{t('Accueil de la boutique', 'Shop home page')}</legend>
             <p className="form-hint">
-              Les premiers mots que voient vos clients. Laissez une ligne vide pour garder le texte
-              proposé.
+              {t(
+                'Les premiers mots que voient vos clients. Laissez une ligne vide pour garder le texte proposé.',
+                'The first words your customers see. Leave a line empty to keep the suggested text.',
+              )}
             </p>
             {(
               [
-                ['eyebrow', 'Petit titre', 60, defaultEyebrow(shopName)],
-                ['title', 'Titre', 90, DEFAULT_TITLE],
-                ['text', 'Texte', 240, defaultText(shopName)],
-                ['cta', 'Bouton', 30, DEFAULT_CTA],
+                ['eyebrow', t('Petit titre', 'Eyebrow'), 60, defaultEyebrow(shopName)],
+                ['title', t('Titre', 'Title'), 90, DEFAULT_TITLE],
+                ['text', t('Texte', 'Text'), 240, defaultText(shopName)],
+                ['cta', t('Bouton', 'Button'), 30, DEFAULT_CTA],
               ] as const
             ).map(([k, label, max, placeholder]) => (
               <div key={k}>
@@ -694,7 +824,10 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
                 )}
                 {k === 'title' && (
                   <p className="form-hint">
-                    Après la virgule, le titre s’écrit en italique, dans la couleur d’accent.
+                    {t(
+                      'Après la virgule, le titre s’écrit en italique, dans la couleur d’accent.',
+                      'After the comma, the title is set in italics, in the accent color.',
+                    )}
                   </p>
                 )}
               </div>
@@ -702,7 +835,7 @@ function BrandingSection({ vendor, save }: { vendor: Vendor; save: Save }) {
           </fieldset>
           <div className="modal-actions">
             <button type="submit" className="button primary small" disabled={busy || !nameOk}>
-              {busy ? 'Enregistrement…' : 'Enregistrer'}
+              {busy ? t('Enregistrement…', 'Saving…') : t('Enregistrer', 'Save')}
             </button>
           </div>
         </form>
@@ -751,13 +884,14 @@ function ShopPreview({
     background_color: background,
     banner: null,
   });
+  const t = useT();
   const copy = heroCopy(name, hero);
   return (
-    <aside className="shop-preview" aria-label="Aperçu de la boutique">
+    <aside className="shop-preview" aria-label={t('Aperçu de la boutique', 'Shop preview')}>
       <div className="shop-preview-frame" style={vars as CSSProperties}>
         <div className="sp-announce">
           <span className="sp-dot" aria-hidden="true" />
-          {banner || 'Paiement en bitcoin, directement à la boutique'}
+          {banner || t('Paiement sécurisé par carte', 'Secure card payment')}
         </div>
         <div className="sp-header">
           <span className="sp-mark">
@@ -777,9 +911,9 @@ function ShopPreview({
         </div>
       </div>
       <p className="form-hint">
-        Aperçu mis à jour pendant que vous modifiez.{' '}
+        {t('Aperçu mis à jour pendant que vous modifiez.', 'The preview updates as you edit.')}{' '}
         <a href={url} target="_blank" rel="noopener noreferrer">
-          Ouvrir ma boutique
+          {t('Ouvrir ma boutique', 'Open my shop')}
         </a>
       </p>
     </aside>
@@ -787,13 +921,21 @@ function ShopPreview({
 }
 
 function AlertsSection({ vendor, save }: { vendor: Vendor; save: Save }) {
+  const t = useT();
   const [push, setPush] = useState(vendor.settings.alerts.web_push);
   return (
     <Section
-      title="Alertes"
-      sub="Commandes payées, clients qui attendent, rappels d’abonnement"
+      title={t('Alertes', 'Alerts')}
+      sub={t(
+        'Commandes payées, clients qui attendent, rappels d’abonnement',
+        'Paid orders, customers waiting, plan reminders',
+      )}
       onSubmit={() =>
-        patch(save, { settings: { alerts: { web_push: push } } }, 'Alertes enregistrées.')
+        patch(
+          save,
+          { settings: { alerts: { web_push: push } } },
+          t('Alertes enregistrées.', 'Alerts saved.'),
+        )
       }
     >
       <label className="form-label" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -803,10 +945,13 @@ function AlertsSection({ vendor, save }: { vendor: Vendor; save: Save }) {
           onChange={(e) => setPush(e.target.checked)}
           style={{ accentColor: '#173b32' }}
         />
-        Envoyer des notifications à mes appareils
+        {t('Envoyer des notifications à mes appareils', 'Send notifications to my devices')}
       </label>
       <p className="form-hint">
-        Le tableau de bord affiche toujours les alertes en direct, même notifications coupées.
+        {t(
+          'Le tableau de bord affiche toujours les alertes en direct, même notifications coupées.',
+          'The dashboard always shows alerts live, even with notifications off.',
+        )}
       </p>
       <div className="info-list" style={{ padding: 0, marginTop: 8 }}>
         <PushToggle />
@@ -820,6 +965,7 @@ function AlertsSection({ vendor, save }: { vendor: Vendor; save: Save }) {
  * comes back (core: POST /vendors/me/alerts/email, then /verify). Paid orders, waiting customers, renewals.
  */
 function EmailSection({ vendor, save }: { vendor: Vendor; save: Save }) {
+  const t = useT();
   const email = vendor.settings.alerts.email;
   const [address, setAddress] = useState(email?.pending_address ?? '');
   const [code, setCode] = useState('');
@@ -838,11 +984,14 @@ function EmailSection({ vendor, save }: { vendor: Vendor; save: Save }) {
   };
 
   return (
-    <Section title="Alertes par e-mail" sub="Les mêmes alertes, dans votre boîte mail">
+    <Section
+      title={t('Alertes par e-mail', 'Email alerts')}
+      sub={t('Les mêmes alertes, dans votre boîte mail', 'The same alerts, in your inbox')}
+    >
       {confirmed && (
         <div className="info-list" style={{ padding: 0 }}>
           <div className="info-row">
-            <span>Adresse confirmée</span>
+            <span>{t('Adresse confirmée', 'Confirmed address')}</span>
             <b>{confirmed}</b>
           </div>
         </div>
@@ -861,23 +1010,27 @@ function EmailSection({ vendor, save }: { vendor: Vendor; save: Save }) {
                     method: 'PATCH',
                     body: { settings: { alerts: { email_enabled: e.target.checked } } },
                   },
-                  e.target.checked ? 'Alertes par e-mail activées.' : 'Alertes par e-mail coupées.',
+                  e.target.checked
+                    ? t('Alertes par e-mail activées.', 'Email alerts on.')
+                    : t('Alertes par e-mail coupées.', 'Email alerts off.'),
                 ),
               )
             }
             style={{ accentColor: '#173b32' }}
           />
-          Recevoir les alertes par e-mail
+          {t('Recevoir les alertes par e-mail', 'Receive alerts by email')}
         </label>
       )}
 
       {pending ? (
         <>
           <p className="form-hint">
-            Un code à 6 chiffres a été envoyé à <b>{pending}</b>. Il expire dans 15 minutes.
+            {t('Un code à 6 chiffres a été envoyé à ', 'A 6-digit code was sent to ')}
+            <b>{pending}</b>
+            {t('. Il expire dans 15 minutes.', '. It expires in 15 minutes.')}
           </p>
           <label className="form-label" htmlFor="em-code">
-            Code reçu
+            {t('Code reçu', 'Code received')}
           </label>
           <div className="code-row">
             <input
@@ -899,13 +1052,16 @@ function EmailSection({ vendor, save }: { vendor: Vendor; save: Save }) {
                   await save(
                     '/vendors/me/alerts/email/verify',
                     { method: 'POST', body: { code } },
-                    'Adresse confirmée : vos alertes arrivent aussi par e-mail.',
+                    t(
+                      'Adresse confirmée : vos alertes arrivent aussi par e-mail.',
+                      'Address confirmed: your alerts now also arrive by email.',
+                    ),
                   );
                   setCode('');
                 })
               }
             >
-              Confirmer
+              {t('Confirmer', 'Confirm')}
             </button>
             <button
               type="button"
@@ -916,19 +1072,21 @@ function EmailSection({ vendor, save }: { vendor: Vendor; save: Save }) {
                   save(
                     '/vendors/me/alerts/email',
                     { method: 'POST', body: { address: pending } },
-                    'Nouveau code envoyé.',
+                    t('Nouveau code envoyé.', 'New code sent.'),
                   ),
                 )
               }
             >
-              Renvoyer
+              {t('Renvoyer', 'Resend')}
             </button>
           </div>
         </>
       ) : (
         <>
           <label className="form-label" htmlFor="em-address">
-            {confirmed ? 'Changer d’adresse' : 'Votre adresse e-mail'}
+            {confirmed
+              ? t('Changer d’adresse', 'Change address')
+              : t('Votre adresse e-mail', 'Your email address')}
           </label>
           <div className="zone-add" style={{ gridTemplateColumns: 'minmax(0, 1fr) auto' }}>
             <input
@@ -939,7 +1097,7 @@ function EmailSection({ vendor, save }: { vendor: Vendor; save: Save }) {
               maxLength={254}
               value={address}
               onChange={(e) => setAddress(e.target.value)}
-              placeholder="vous@exemple.com"
+              placeholder="you@example.com"
             />
             <button
               type="button"
@@ -950,12 +1108,12 @@ function EmailSection({ vendor, save }: { vendor: Vendor; save: Save }) {
                   save(
                     '/vendors/me/alerts/email',
                     { method: 'POST', body: { address: address.trim() } },
-                    'Code envoyé : regardez votre boîte mail.',
+                    t('Code envoyé : regardez votre boîte mail.', 'Code sent: check your inbox.'),
                   ),
                 )
               }
             >
-              Recevoir un code
+              {t('Recevoir un code', 'Send me a code')}
             </button>
           </div>
         </>
@@ -967,13 +1125,17 @@ function EmailSection({ vendor, save }: { vendor: Vendor; save: Save }) {
           disabled={busy}
           onClick={() =>
             run(async () => {
-              await save('/vendors/me/alerts/email', { method: 'DELETE' }, 'Adresse retirée.');
+              await save(
+                '/vendors/me/alerts/email',
+                { method: 'DELETE' },
+                t('Adresse retirée.', 'Address removed.'),
+              );
               setAddress('');
               setCode('');
             })
           }
         >
-          {confirmed ? 'Retirer l’adresse' : 'Annuler'}
+          {confirmed ? t('Retirer l’adresse', 'Remove the address') : t('Annuler', 'Cancel')}
         </button>
       )}
     </Section>

@@ -1,54 +1,75 @@
 // Test helpers for other packages: import from '@selly/core/testing' (add "@selly/core": "workspace:*" to
-// devDependencies). They run core in-process on PGlite with a fake wallet and a clock the test controls. Never import
-// this from production code.
+// devDependencies). They run core in-process on PGlite with a fake payment provider and a clock the test controls.
+// Never import this from production code.
 import { core } from '@selly/db';
-import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
+import { eq } from '@selly/db/orm';
+import { hashPassword, TEST_PARAMS } from './modules/auth/password';
 import { createSession } from './modules/auth/service';
 import type { TestApp } from './test-helpers';
 
 export { assertContract } from './contract';
 export { dispatchOnce, signEvent } from './modules/events/dispatcher';
 export {
-  confirmPayment,
   reconcileLateOnce,
   reconcileOnce,
-  settleInvoice,
+  settlePayment,
 } from './modules/payments/service';
 export {
-  reconcileLateSubscriptionInvoices,
-  reconcileSubscriptionInvoices,
+  reconcileLateSubscriptionPayments,
+  reconcileSubscriptionPayments,
   runSubscriptionJob,
-  settleSubscriptionInvoice,
+  settleSubscriptionPayment,
 } from './modules/subscriptions/billing';
 export {
   createShop,
   createTestApp,
-  feed,
   idemKey,
+  LEGACY_TERMS,
   orderPayload,
+  payOrder,
+  placeOrder,
   SERVICE_TOKEN,
+  signUp,
+  signUpVendor,
+  startCheckout,
   type TestApp,
 } from './test-helpers';
 
 /**
- * A signed-in vendor session for `vendorId`, as the Nostr sign-in would create it. Returns the cookie value
- * (send it as `selly_session=<value>`) and the key. Use it to test routes that check sessions through
+ * A signed-in vendor session for `vendorId`, as signing in would create it. Returns the cookie value (send it as
+ * `selly_session=<value>`) and the account. Use it to test routes that check sessions through
  * POST /internal/v1/sessions/introspect.
  */
 export async function createVendorSession(
   t: TestApp,
   vendorId: string,
-  opts: { pubkey?: string; deviceLabel?: string } = {},
+  opts: { email?: string; deviceLabel?: string } = {},
 ) {
-  const pubkey = opts.pubkey ?? getPublicKey(generateSecretKey());
-  await t.db
-    .insert(core.vendorKeys)
-    .values({ pubkey, vendorId, label: 'test' })
-    .onConflictDoNothing();
+  const [linked] = await t.db
+    .select()
+    .from(core.vendorAccounts)
+    .where(eq(core.vendorAccounts.vendorId, vendorId));
+  const account =
+    linked ??
+    (
+      await t.db
+        .insert(core.vendorAccounts)
+        .values({
+          email: opts.email ?? `${vendorId}@example.test`,
+          passwordHash: await hashPassword('correct horse battery', TEST_PARAMS),
+          vendorId,
+        })
+        .returning()
+    )[0];
   const { session, token } = await createSession(t.ctx, {
-    pubkey,
+    accountId: (account as { id: string }).id,
     vendorId,
     deviceLabel: opts.deviceLabel ?? 'test',
   });
-  return { cookie: token, sessionId: session.id, pubkey };
+  return {
+    cookie: token,
+    sessionId: session.id,
+    accountId: (account as { id: string }).id,
+    email: (account as { email: string }).email,
+  };
 }

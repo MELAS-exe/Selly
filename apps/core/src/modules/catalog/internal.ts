@@ -8,7 +8,7 @@ import { iso, money } from '../../util';
 import { audit } from '../events/outbox';
 import { insertImages, type PreparedImage, processUpload } from '../media/images';
 import { requireOwnCategory } from './categories';
-import { imageView, isUuid, type Vendor, vendorSettings } from './store';
+import { imageView, isUuid, type Vendor } from './store';
 
 const { products, productVariants: pv, productImages } = core;
 type Product = typeof products.$inferSelect;
@@ -47,12 +47,12 @@ export async function searchProducts(
     q?: string | undefined;
     size?: string | undefined;
     color?: string | undefined;
-    maxPriceXof?: number | undefined;
+    maxPrice?: number | undefined;
     limit: number;
   },
 ) {
   const conds = [eq(products.vendorId, vendor.id), eq(products.status, 'active')];
-  if (q.maxPriceXof !== undefined) conds.push(lte(products.priceAmount, q.maxPriceXof));
+  if (q.maxPrice !== undefined) conds.push(lte(products.priceAmount, q.maxPrice));
   if (q.q) {
     const like = `%${q.q.replace(/[%_\\]/g, '\\$&')}%`;
     conds.push(
@@ -167,7 +167,7 @@ export interface ProductPatch {
   title?: string | undefined;
   description?: string | undefined;
   category_id?: string | null | undefined;
-  price?: { amount: number; currency: 'XOF' | 'SAT' } | undefined;
+  price?: { amount: number; currency: string } | undefined;
   status?: 'active' | 'hidden' | 'archived' | undefined;
   /**
    * The full image list, in order: keys of this product's current images to keep, and new upload keys. An empty
@@ -185,14 +185,10 @@ export async function patchProduct(
   actor: string,
 ) {
   const p = await findVendorProduct(ctx, vendor, productId);
-  if (patch.price && patch.price.currency !== vendorSettings(vendor).pricingCurrency) {
-    throw new AppError(
-      'VALIDATION_FAILED',
-      `This shop prices in ${vendorSettings(vendor).pricingCurrency}.`,
-      {
-        errors: [{ field: 'price.currency', message: 'Wrong currency' }],
-      },
-    );
+  if (patch.price && patch.price.currency !== vendor.currency) {
+    throw new AppError('VALIDATION_FAILED', `This shop prices in ${vendor.currency}.`, {
+      errors: [{ field: 'price.currency', message: 'Wrong currency' }],
+    });
   }
   if (patch.price && patch.price.amount <= 0) {
     throw new AppError('VALIDATION_FAILED', 'The price must be positive.', {

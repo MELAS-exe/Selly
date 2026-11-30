@@ -1,18 +1,16 @@
 'use client';
 
-// Sécurité: the Nostr keys that open this shop, and the signed-in devices (docs/api.json, keys and sessions).
-// From the first dashboard (PR #30), in the draft's design.
+// Security: the signed-in devices (GET /auth/sessions, DELETE /auth/sessions/:id) and the password change
+// (POST /auth/password/change, which signs the other devices out).
 
-import { useDashboard, useResource } from '../data';
+import { type FormEvent, useState } from 'react';
+import { MIN_PASSWORD_LENGTH } from '@/lib/auth-form';
+import type { AuthResponse } from '@/lib/vendor-types';
+import { useT } from '../../lang';
+import { errorText, useDashboard, useResource } from '../data';
 import { fmtAgo } from '../format';
-import { Failed, InfoRow, Loading, PageTitle, PanelHead } from '../ui';
+import { Failed, Loading, PageTitle, PanelHead } from '../ui';
 
-interface KeyItem {
-  pubkey: string;
-  label: string | null;
-  created_at: string;
-  last_used_at: string | null;
-}
 interface SessionItem {
   id: string;
   device_label: string | null;
@@ -22,49 +20,40 @@ interface SessionItem {
 }
 
 export function Security() {
+  const t = useT();
   const { mutate } = useDashboard();
-  const keys = useResource<{ data: KeyItem[] }>('/vendors/me/keys');
+  const me = useResource<AuthResponse>('/auth/me');
   const sessions = useResource<{ data: SessionItem[] }>('/auth/sessions');
 
   return (
     <>
       <PageTitle
-        eyebrow="Votre compte · accès"
-        title="Sécurité"
-        description="Votre boutique s’ouvre avec une clé Nostr, sans mot de passe. Déconnectez un appareil perdu ou prêté."
+        eyebrow={t('Votre compte · accès', 'Your account · access')}
+        title={t('Sécurité', 'Security')}
+        description={t(
+          'Votre mot de passe et les appareils connectés. Déconnectez un appareil perdu ou prêté.',
+          'Your password and the devices signed in. Sign out a lost or borrowed device.',
+        )}
       />
-      <div className="wallet-page-grid">
+      <div className="page-grid">
         <section className="panel">
-          <PanelHead title="Clés" sub="Les clés qui ouvrent cette boutique (3 au plus)" />
-          {keys.error && !keys.data ? (
-            <Failed error={keys.error} retry={keys.reload} />
-          ) : !keys.data ? (
-            <Loading rows={2} />
-          ) : (
-            <div className="info-list">
-              {keys.data.data.map((k) => (
-                <InfoRow
-                  key={k.pubkey}
-                  label={
-                    <span style={{ display: 'block', minWidth: 0 }}>
-                      <b style={{ display: 'block', color: 'var(--ink)', textAlign: 'left' }}>
-                        {k.label ?? 'Clé sans nom'}
-                      </b>
-                      <code style={{ fontSize: 11 }}>
-                        {k.pubkey.slice(0, 12)}…{k.pubkey.slice(-8)}
-                      </code>
-                    </span>
-                  }
-                  value={k.last_used_at ? `Utilisée ${fmtAgo(k.last_used_at)}` : 'Jamais utilisée'}
-                />
-              ))}
-            </div>
-          )}
+          <PanelHead
+            title={t('Mot de passe', 'Password')}
+            sub={
+              me.data
+                ? me.data.account.email
+                : t('Changer votre mot de passe', 'Change your password')
+            }
+          />
+          <PasswordForm />
         </section>
         <section className="panel">
           <PanelHead
-            title="Appareils connectés"
-            sub="Chaque téléphone ou ordinateur ouvert sur votre boutique"
+            title={t('Appareils connectés', 'Signed-in devices')}
+            sub={t(
+              'Chaque téléphone ou ordinateur ouvert sur votre boutique',
+              'Every phone or computer signed in to your shop',
+            )}
           />
           {sessions.error && !sessions.data ? (
             <Failed error={sessions.error} retry={sessions.reload} />
@@ -76,10 +65,10 @@ export function Security() {
                 <div className="info-row" key={s.id}>
                   <span style={{ display: 'block' }}>
                     <b style={{ display: 'block', color: 'var(--ink)' }}>
-                      {s.device_label ?? 'Appareil'}
-                      {s.current ? ' · celui-ci' : ''}
+                      {s.device_label ?? t('Appareil', 'Device')}
+                      {s.current ? t(' · celui-ci', ' · this one') : ''}
                     </b>
-                    Vu {fmtAgo(s.last_seen_at)}
+                    {t('Vu', 'Seen')} {fmtAgo(s.last_seen_at)}
                   </span>
                   {!s.current && (
                     <button
@@ -89,11 +78,11 @@ export function Security() {
                         mutate(
                           `/auth/sessions/${s.id}`,
                           { method: 'DELETE' },
-                          'Appareil déconnecté.',
+                          t('Appareil déconnecté.', 'Device signed out.'),
                         ).catch(() => {})
                       }
                     >
-                      Déconnecter
+                      {t('Déconnecter', 'Sign out')}
                     </button>
                   )}
                 </div>
@@ -103,5 +92,115 @@ export function Security() {
         </section>
       </div>
     </>
+  );
+}
+
+function PasswordForm() {
+  const t = useT();
+  const { request, flash, refresh } = useDashboard();
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const tooShort = next.length > 0 && next.length < MIN_PASSWORD_LENGTH;
+  const mismatch = again.length > 0 && again !== next;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (next.length < MIN_PASSWORD_LENGTH || next !== again) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await request('/auth/password/change', {
+        method: 'POST',
+        body: { current_password: current, new_password: next },
+      });
+      setCurrent('');
+      setNext('');
+      setAgain('');
+      flash(
+        t(
+          'Mot de passe changé. Les autres appareils sont déconnectés.',
+          'Password changed. Your other devices were signed out.',
+        ),
+      );
+      refresh();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form style={{ padding: '4px 22px 22px' }} onSubmit={submit}>
+      <label className="form-label" htmlFor="pw-current">
+        {t('Mot de passe actuel', 'Current password')}
+      </label>
+      <input
+        id="pw-current"
+        className="form-control"
+        type="password"
+        autoComplete="current-password"
+        required
+        value={current}
+        onChange={(e) => setCurrent(e.target.value)}
+      />
+      <label className="form-label" htmlFor="pw-new">
+        {t('Nouveau mot de passe', 'New password')}
+      </label>
+      <input
+        id="pw-new"
+        className="form-control"
+        type="password"
+        autoComplete="new-password"
+        required
+        minLength={MIN_PASSWORD_LENGTH}
+        value={next}
+        onChange={(e) => setNext(e.target.value)}
+        aria-invalid={tooShort}
+        aria-describedby="pw-hint"
+      />
+      <p className={tooShort ? 'form-error' : 'form-hint'} id="pw-hint">
+        {t(
+          `Au moins ${MIN_PASSWORD_LENGTH} caractères.`,
+          `At least ${MIN_PASSWORD_LENGTH} characters.`,
+        )}
+      </p>
+      <label className="form-label" htmlFor="pw-again">
+        {t('Confirmer le nouveau mot de passe', 'Confirm the new password')}
+      </label>
+      <input
+        id="pw-again"
+        className="form-control"
+        type="password"
+        autoComplete="new-password"
+        required
+        value={again}
+        onChange={(e) => setAgain(e.target.value)}
+        aria-invalid={mismatch}
+      />
+      {mismatch && (
+        <p className="form-error">
+          {t('Les deux mots de passe ne correspondent pas.', 'The two passwords do not match.')}
+        </p>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="modal-actions">
+        <button
+          type="submit"
+          className="button primary small"
+          disabled={busy || !current || next.length < MIN_PASSWORD_LENGTH || next !== again}
+        >
+          {busy ? t('Enregistrement…', 'Saving…') : t('Changer le mot de passe', 'Change password')}
+        </button>
+      </div>
+    </form>
   );
 }

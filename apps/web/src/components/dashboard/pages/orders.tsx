@@ -1,7 +1,7 @@
 'use client';
 
-// Commandes. The vendor does not confirm an order: the customer pays it (architecture.md 4.4). What the vendor
-// does is ship a paid order, or cancel one, with a refund arranged outside Selly when it was paid.
+// Orders. The vendor does not confirm an order: the customer pays it (architecture.md 4.4). What the vendor
+// does is ship a paid order, or cancel one, with a refund made in the Stripe dashboard when it was paid.
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -9,12 +9,10 @@ import { useMemo, useState } from 'react';
 import { useT } from '../../lang';
 import { useDashboard, useResource } from '../data';
 import {
-  fmtInt,
   fmtLongDate,
-  fmtSats,
+  fmtMoney,
   fmtTime,
   fmtWhen,
-  fmtXof,
   formatOptions,
   itemsLine,
   ORDER_STATUS,
@@ -33,9 +31,6 @@ const FILTERS: { value: '' | OrderStatus; label: [fr: string, en: string] }[] = 
   { value: 'cancelled', label: ['Annulées', 'Cancelled'] },
 ];
 
-const money = (o: VendorOrder) =>
-  o.total.currency === 'SAT' ? fmtSats(o.total.amount) : fmtXof(o.total.amount);
-
 export function Orders() {
   const t = useT();
   const router = useRouter();
@@ -50,7 +45,7 @@ export function Orders() {
     return (orders.data?.data ?? []).filter(
       (o) =>
         !q ||
-        `${o.number} ${o.customer.display_name} ${o.customer.phone_e164 ?? ''} ${itemsLine(o)}`
+        `${o.number} ${o.customer.display_name} ${o.customer.email ?? ''} ${o.customer.phone_e164 ?? ''} ${itemsLine(o)}`
           .toLowerCase()
           .includes(q),
     );
@@ -62,8 +57,8 @@ export function Orders() {
         eyebrow={t('Ventes · votre boutique', 'Sales · your shop')}
         title={t('Commandes', 'Orders')}
         description={t(
-          'Chaque paiement client va directement dans votre portefeuille Lightning. Expédiez les commandes payées.',
-          'Every customer payment goes straight into your Lightning wallet. Ship the paid orders.',
+          'Chaque paiement client est versé sur votre compte Stripe. Expédiez les commandes payées.',
+          'Every customer payment is paid out through your Stripe account. Ship the paid orders.',
         )}
       />
       <div className="toolbar">
@@ -72,7 +67,7 @@ export function Orders() {
           <input
             aria-label={t('Rechercher une commande', 'Search orders')}
             className="search"
-            placeholder={t('Numéro, client, téléphone, article…', 'Number, customer, phone, item…')}
+            placeholder={t('Numéro, client, e-mail, article…', 'Number, customer, email, item…')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -117,19 +112,21 @@ export function Orders() {
                       key={o.id}
                       onClick={(e) => {
                         if ((e.target as HTMLElement).closest('button, a')) return;
-                        router.push(`/app/commandes/${o.id}`);
+                        router.push(`/app/orders/${o.id}`);
                       }}
                       style={{ cursor: 'pointer' }}
                     >
                       <td>
-                        <Link className="table-primary" href={`/app/commandes/${o.id}`}>
+                        <Link className="table-primary" href={`/app/orders/${o.id}`}>
                           {o.number}
                         </Link>
                         <div className="table-secondary">{fmtWhen(o.created_at)}</div>
                       </td>
                       <td>
                         <div className="table-primary">{o.customer.display_name}</div>
-                        <div className="table-secondary">{o.customer.phone_e164 ?? '—'}</div>
+                        <div className="table-secondary">
+                          {o.customer.email ?? o.customer.phone_e164 ?? '—'}
+                        </div>
                       </td>
                       <td>{itemsLine(o)}</td>
                       <td>
@@ -141,8 +138,7 @@ export function Orders() {
                           : (o.delivery.address_text ?? t('Livraison', 'Delivery'))}
                       </td>
                       <td style={{ textAlign: 'right' }}>
-                        <div className="table-primary">{money(o)}</div>
-                        <div className="table-secondary">{fmtSats(o.total_sat)}</div>
+                        <div className="table-primary">{fmtMoney(o.total)}</div>
                       </td>
                       <td>
                         <div className="table-actions">
@@ -226,7 +222,7 @@ function CancelModal({ order, onClose }: { order: VendorOrder; onClose: () => vo
             await mutate(
               `/orders/${order.id}/cancel`,
               { method: 'POST', body: { reason: reason.trim() } },
-              `Commande ${order.number} annulée.`,
+              t(`Commande ${order.number} annulée.`, `Order ${order.number} cancelled.`),
             );
             onClose();
           } catch {
@@ -237,12 +233,12 @@ function CancelModal({ order, onClose }: { order: VendorOrder; onClose: () => vo
         <p className="modal-copy">
           {order.status === 'paid'
             ? t(
-                'Cette commande est payée. Selly ne peut pas rembourser : renvoyez les sats au client depuis votre portefeuille. Le stock n’est pas remis automatiquement.',
-                'This order is paid. Selly cannot refund: send the sats back to the customer from your wallet. The stock is not put back automatically.',
+                'Cette commande est payée. Selly ne rembourse pas : remboursez le client depuis votre tableau de bord Stripe. Le stock n’est pas remis automatiquement.',
+                'This order is paid. Selly does not refund: refund the customer from your Stripe dashboard. The stock is not put back automatically.',
               )
             : t(
-                'La commande et sa facture sont annulées, et le stock réservé est libéré.',
-                'The order and its invoice are cancelled, and the reserved stock is released.',
+                'La commande et son paiement en attente sont annulés, et le stock réservé est libéré.',
+                'The order and its pending payment are cancelled, and the reserved stock is released.',
               )}
         </p>
         <label className="form-label" htmlFor="cancel-reason">
@@ -297,8 +293,8 @@ export function OrderDetail({ id }: { id: string }) {
 
   return (
     <>
-      <Link href="/app/commandes" className="text-link" style={{ marginBottom: 18 }}>
-        <ArrowLeft size={13} /> Toutes les commandes
+      <Link href="/app/orders" className="text-link" style={{ marginBottom: 18 }}>
+        <ArrowLeft size={13} /> {t('Toutes les commandes', 'All orders')}
       </Link>
       <PageTitle
         eyebrow={`${t('Commande', 'Order')} · ${fmtWhen(o.created_at)}`}
@@ -324,12 +320,12 @@ export function OrderDetail({ id }: { id: string }) {
             <TriangleAlert size={16} />
             {o.attention === 'paid_twice'
               ? t(
-                  'Cette commande a été payée deux fois. Renvoyez le second paiement au client depuis votre portefeuille.',
-                  'This order was paid twice. Send the second payment back to the customer from your wallet.',
+                  'Cette commande a été payée deux fois. Remboursez le second paiement depuis votre tableau de bord Stripe.',
+                  'This order was paid twice. Refund the second payment from your Stripe dashboard.',
                 )
               : t(
-                  'Payée alors que le stock était parti. Remboursez le client depuis votre portefeuille, ou réapprovisionnez.',
-                  'Paid after the stock was gone. Refund the customer from your wallet, or restock.',
+                  'Payée alors que le stock était parti. Remboursez le client depuis votre tableau de bord Stripe, ou réapprovisionnez.',
+                  'Paid after the stock was gone. Refund the customer from your Stripe dashboard, or restock.',
                 )}
           </span>
         </div>
@@ -371,11 +367,14 @@ export function OrderDetail({ id }: { id: string }) {
           </form>
         </section>
       )}
-      <div className="wallet-page-grid">
+      <div className="page-grid">
         <section className="panel">
           <PanelHead
             title={t('Articles', 'Items')}
-            sub={`${o.items.reduce((n, i) => n + i.quantity, 0)} article(s)`}
+            sub={t(
+              `${o.items.reduce((n, i) => n + i.quantity, 0)} article(s)`,
+              `${o.items.reduce((n, i) => n + i.quantity, 0)} item(s)`,
+            )}
           />
           <div className="info-list">
             {o.items.map((i) => (
@@ -387,26 +386,21 @@ export function OrderDetail({ id }: { id: string }) {
                     {formatOptions(i.options) ? ` · ${formatOptions(i.options)}` : ''}
                   </>
                 }
-                value={fmtXof(i.unit_price.amount * i.quantity)}
+                value={fmtMoney({
+                  amount: i.unit_price.amount * i.quantity,
+                  currency: i.unit_price.currency,
+                })}
               />
             ))}
-            <InfoRow label={t('Sous-total', 'Subtotal')} value={fmtXof(o.subtotal.amount)} />
+            <InfoRow label={t('Sous-total', 'Subtotal')} value={fmtMoney(o.subtotal)} />
             <InfoRow
               label={t('Livraison', 'Delivery')}
-              value={o.delivery_fee.amount ? fmtXof(o.delivery_fee.amount) : t('Offerte', 'Free')}
+              value={o.delivery_fee.amount ? fmtMoney(o.delivery_fee) : t('Offerte', 'Free')}
             />
             {o.discount.amount > 0 && (
-              <InfoRow label={t('Remise', 'Discount')} value={`− ${fmtXof(o.discount.amount)}`} />
+              <InfoRow label={t('Remise', 'Discount')} value={`− ${fmtMoney(o.discount)}`} />
             )}
-            <InfoRow
-              label="Total"
-              value={
-                <>
-                  {fmtXof(o.total.amount)}{' '}
-                  <span className="table-secondary">· {fmtSats(o.total_sat)}</span>
-                </>
-              }
-            />
+            <InfoRow label={t('Total', 'Total')} value={fmtMoney(o.total)} />
           </div>
         </section>
         <section className="panel">
@@ -420,6 +414,16 @@ export function OrderDetail({ id }: { id: string }) {
           />
           <div className="info-list">
             <InfoRow label={t('Nom', 'Name')} value={o.customer.display_name} />
+            <InfoRow
+              label="Email"
+              value={
+                o.customer.email ? (
+                  <a href={`mailto:${o.customer.email}`}>{o.customer.email}</a>
+                ) : (
+                  '—'
+                )
+              }
+            />
             <InfoRow
               label={t('Téléphone', 'Phone')}
               value={
@@ -446,7 +450,7 @@ export function OrderDetail({ id }: { id: string }) {
               <InfoRow
                 label={t('Discussion', 'Chat')}
                 value={
-                  <Link className="text-link" href={`/app/discussions/${o.conversation_id}`}>
+                  <Link className="text-link" href={`/app/conversations/${o.conversation_id}`}>
                     <MessageCircle size={12} /> {t('Ouvrir', 'Open')}
                   </Link>
                 }
@@ -465,7 +469,7 @@ export function OrderDetail({ id }: { id: string }) {
                   at
                     ? `${fmtLongDate(at)}, ${fmtTime(at)}`
                     : o.status === 'pending_payment' && label === t('Payée', 'Paid')
-                      ? `Avant ${fmtTime(o.expires_at)}`
+                      ? t(`Avant ${fmtTime(o.expires_at)}`, `Before ${fmtTime(o.expires_at)}`)
                       : '—'
                 }
               />
@@ -476,23 +480,20 @@ export function OrderDetail({ id }: { id: string }) {
         <section className="panel">
           <PanelHead
             title={t('Paiement', 'Payment')}
-            sub={t(
-              'Lightning, directement dans votre portefeuille',
-              'Lightning, straight into your wallet',
-            )}
+            sub={t('Par carte, avec Stripe', 'By card, through Stripe')}
           />
           <div
             style={{ padding: '18px 22px', fontSize: 13, lineHeight: 1.65, color: 'var(--ink-70)' }}
           >
             {o.paid_at
               ? t(
-                  `${fmtInt(o.total_sat)} sats reçus le ${fmtLongDate(o.paid_at)}. Pour vérifier ou rembourser, utilisez votre portefeuille : Selly ne déclenche ni remboursement ni transfert.`,
-                  `${fmtInt(o.total_sat)} sats received on ${fmtLongDate(o.paid_at)}. To check or refund, use your wallet: Selly makes no refunds or transfers.`,
+                  `${fmtMoney(o.total)} reçus le ${fmtLongDate(o.paid_at)}. Pour vérifier ou rembourser, utilisez votre tableau de bord Stripe : Selly ne déclenche ni remboursement ni transfert.`,
+                  `${fmtMoney(o.total)} received on ${fmtLongDate(o.paid_at)}. To check or refund, use your Stripe dashboard: Selly does not issue refunds or transfers.`,
                 )
               : o.status === 'pending_payment'
                 ? t(
-                    'Le client n’a pas encore payé. La facture expire après 20 minutes et le stock réservé est alors libéré.',
-                    'The customer has not paid yet. The invoice expires after 20 minutes, and the held stock is then released.',
+                    'Le client n’a pas encore payé. La page de paiement expire au bout d’un moment, et le stock réservé est alors libéré.',
+                    'The customer has not paid yet. The payment page expires after a while, and the held stock is then released.',
                   )
                 : t(
                     'Aucun paiement reçu pour cette commande.',

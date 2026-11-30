@@ -24,7 +24,7 @@ export function publicToken(): string {
   return s;
 }
 
-export const money = (amount: number, currency: 'XOF' | 'SAT') => ({ amount, currency });
+export const money = (amount: number, currency: string) => ({ amount, currency });
 export const iso = (d: Date | null | undefined) =>
   d ? d.toISOString().replace(/\.\d{3}Z$/, 'Z') : null;
 

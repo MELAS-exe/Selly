@@ -29,7 +29,7 @@ describe('Whisper speech to text', () => {
     });
     expect(t?.confidence).toBeGreaterThan(0.85);
     expect((form as unknown as FormData).get('model')).toBe('whisper-large-v3');
-    expect(String((form as unknown as FormData).get('prompt'))).toContain('Pikine');
+    expect(String((form as unknown as FormData).get('prompt'))).toContain('delivery');
   });
 
   it('is unsure about silence or a language it does not know', () => {

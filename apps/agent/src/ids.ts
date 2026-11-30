@@ -37,13 +37,13 @@ export function newChatToken(): string {
 
 export const sha256 = (value: string): Buffer => createHash('sha256').update(value).digest();
 
-/** A short, stable label for an anonymous visitor, such as « Visiteur 7H2Q ». */
+/** A short, stable label for an anonymous visitor, such as « Visitor 7H2Q ». */
 export function visitorLabel(seed: string): string {
   const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
   const digest = sha256(seed);
   let out = '';
   for (let i = 0; i < 4; i++) out += alphabet[(digest[i] as number) % alphabet.length];
-  return `Visiteur ${out}`;
+  return `Visitor ${out}`;
 }
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

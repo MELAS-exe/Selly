@@ -16,34 +16,32 @@ async function assistant(s: ReturnType<typeof setup>, payload: Record<string, un
 
 afterEach(() => vi.useRealTimers());
 
-describe('« Annuler » after a risky change (section 8.4)', () => {
-  it('offers Annuler after a price change over 30 %, and undoes it in code', async () => {
+describe('« Undo » after a risky change (section 8.4)', () => {
+  it('offers Undo after a price change over 30 %, and undoes it in code', async () => {
     const s = setup();
     const robe = s.core.products.find((p) => p.slug === 'robe-wax-noire');
     s.llm.push(
       () => [
         toolCall('update_price', {
           product_ref: 'Robe wax noire',
-          price: { amount: 5000, currency: 'XOF' },
+          price: { amount: 5000, currency: 'USD' },
         }),
       ],
-      () => [say('Prix changé : 5 000 FCFA.')],
+      () => [say('Price changed: $50.00.')],
     );
-    const reply = await assistant(s, { text: 'La robe wax passe à 5 000' });
-    expect(robe?.priceXof).toBe(5000);
-    expect(reply.quick_replies).toEqual([
-      { id: expect.stringMatching(/^undo:/), label: 'Annuler' },
-    ]);
+    const reply = await assistant(s, { text: 'The wax dress is now 50' });
+    expect(robe?.priceMinor).toBe(5000);
+    expect(reply.quick_replies).toEqual([{ id: expect.stringMatching(/^undo:/), label: 'Undo' }]);
 
     const calls = s.llm.requests.length;
     const undone = await assistant(s, { quick_reply_id: reply.quick_replies[0]?.id });
-    expect(undone.text).toBe('Annulé : Robe wax noire revient à 15 000 FCFA.');
-    expect(robe?.priceXof).toBe(15000);
+    expect(undone.text).toBe('Undone: Robe wax noire is back to $150.00.');
+    expect(robe?.priceMinor).toBe(15000);
     expect(s.llm.requests.length).toBe(calls); // no model call for the undo
 
     // A second tap has nothing left to undo.
     const again = await assistant(s, { quick_reply_id: reply.quick_replies[0]?.id });
-    expect(again.text).toBe('Il n’y a rien à annuler.');
+    expect(again.text).toBe('There is nothing to undo.');
   });
 
   it('does not offer Annuler for a small price change', async () => {
@@ -52,16 +50,16 @@ describe('« Annuler » after a risky change (section 8.4)', () => {
       () => [
         toolCall('update_price', {
           product_ref: 'Robe wax noire',
-          price: { amount: 16000, currency: 'XOF' },
+          price: { amount: 16000, currency: 'USD' },
         }),
       ],
-      () => [say('Prix changé : 16 000 FCFA.')],
+      () => [say('Price changed: $160.00.')],
     );
-    const reply = await assistant(s, { text: 'La robe wax passe à 16 000' });
-    expect(reply.quick_replies.map((q) => q.label)).not.toContain('Annuler');
+    const reply = await assistant(s, { text: 'The wax dress is now 160' });
+    expect(reply.quick_replies.map((q) => q.label)).not.toContain('Undo');
   });
 
-  it('offers Annuler after a stock set to 0, and puts the stock back', async () => {
+  it('offers Undo after a stock set to 0, and puts the stock back', async () => {
     const s = setup();
     const v = s.core.products
       .find((p) => p.slug === 'robe-wax-noire')
@@ -75,12 +73,12 @@ describe('« Annuler » after a risky change (section 8.4)', () => {
           reason: 'adjustment',
         }),
       ],
-      () => [say('Plus de robe en 40.')],
+      () => [say('No more dresses in 40.')],
     );
-    const reply = await assistant(s, { text: 'Plus de robe wax en 40' });
+    const reply = await assistant(s, { text: 'No more wax dress in 40' });
     expect(v?.onHand).toBe(0);
     const undone = await assistant(s, { quick_reply_id: reply.quick_replies[0]?.id });
-    expect(undone.text).toBe('Annulé : Robe wax noire 40 noir revient à 3 en stock.');
+    expect(undone.text).toBe('Undone: Robe wax noire 40 noir is back to 3 in stock.');
     expect(v?.onHand).toBe(3);
   });
 
@@ -90,15 +88,15 @@ describe('« Annuler » after a risky change (section 8.4)', () => {
       () => [
         toolCall('update_price', {
           product_ref: 'Robe wax noire',
-          price: { amount: 30000, currency: 'XOF' },
+          price: { amount: 30000, currency: 'USD' },
         }),
       ],
-      () => [say('Prix changé : 30 000 FCFA.')],
+      () => [say('Price changed: $300.00.')],
     );
-    const reply = await assistant(s, { text: 'La robe wax passe à 30 000' });
+    const reply = await assistant(s, { text: 'The wax dress is now 300' });
     vi.useFakeTimers({ now: Date.now() + 6 * 60_000, toFake: ['Date'] });
     const late = await assistant(s, { quick_reply_id: reply.quick_replies[0]?.id });
-    expect(late.text).toContain('délai de 5 minutes');
-    expect(s.core.products.find((p) => p.slug === 'robe-wax-noire')?.priceXof).toBe(30000);
+    expect(late.text).toContain('5-minute window');
+    expect(s.core.products.find((p) => p.slug === 'robe-wax-noire')?.priceMinor).toBe(30000);
   });
 });

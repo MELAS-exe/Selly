@@ -24,7 +24,7 @@ export class ScriptedProvider implements LlmProvider {
     steps: ScriptStep[] = [],
     /** What to answer once the script is used up. */
     private readonly fallbackStep: ScriptStep = () => [
-      say('Je regarde ça et je reviens vers vous.'),
+      say('Let me look into that and I will get back to you.'),
     ],
   ) {
     this.steps = [...steps];

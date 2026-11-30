@@ -1,57 +1,91 @@
-// The seam between Selly and Lightning wallets (architecture.md section 3.6).
-// NwcGateway (nwc-gateway.ts) talks to each vendor's wallet. FakeInvoiceProvider serves development and tests.
+// The seam between Selly and Stripe (design.md section 3). StripePaymentProvider (stripe.ts) talks to Stripe with the
+// official SDK. FakePaymentProvider (fake.ts) simulates it in memory for development and tests.
 
-export interface MakeInvoiceRequest {
-  vendorId: string;
-  amountMsat: number;
+export interface CheckoutRequest {
+  kind: 'order' | 'subscription';
+  /** Our payments.id or subscription_payments.id: sent as client_reference_id and in the metadata. */
+  reference: string;
+  /** Integer minor units. */
+  amount: number;
+  /** ISO 4217, upper case. */
+  currency: string;
   description: string;
-  expirySeconds: number;
-}
-
-export interface MadeInvoice {
-  source: 'nwc' | 'lnurl';
-  walletConnectionId: string | null;
-  bolt11: string;
-  paymentHash: string;
-  amountMsat: number;
+  /** Destination charge target (orders only). */
+  connectedAccountId?: string | undefined;
+  applicationFeeAmount?: number | undefined;
+  customerEmail?: string | undefined;
+  successUrl: string;
+  cancelUrl: string;
+  /** Stripe allows 30 minutes to 24 hours after creation: the provider clamps. */
   expiresAt: Date;
-  verifyUrl?: string;
 }
 
-export interface InvoiceLookup {
-  settled: boolean;
-  preimage?: string;
+export interface CheckoutCreated {
+  sessionId: string;
+  url: string;
+  expiresAt: Date;
 }
 
-export interface LookupRequest {
-  vendorId: string;
-  walletConnectionId: string | null;
-  paymentHash: string;
-  verifyUrl?: string | null;
+export interface CheckoutLookup {
+  status: 'open' | 'paid' | 'expired';
+  paymentIntentId?: string | undefined;
+  /** What Stripe says was charged. Settlement refuses a payment that does not match our row. */
+  amount?: number | undefined;
+  currency?: string | undefined;
 }
 
-export interface InvoiceProvider {
-  makeInvoice(req: MakeInvoiceRequest): Promise<MadeInvoice>;
-  /**
-   * walletConnectionId is the connection that made the invoice (null for the fake provider). verifyUrl is set for
-   * an invoice from the Lightning Address fallback: settlement is checked there (LUD-21).
-   */
-  lookupInvoice(req: LookupRequest): Promise<InvoiceLookup>;
+export interface AccountStatus {
+  chargesEnabled: boolean;
+  payoutsEnabled: boolean;
+  detailsSubmitted: boolean;
+  requirementsDue: string[];
 }
 
-/**
- * Picks the wallet: the vendor's own for orders, the platform's for subscription invoices (architecture.md 3.7).
- * With the platform provider, `vendorId` names the payer; the invoice is made on the platform wallet.
- */
-export interface InvoiceGateway {
-  forVendor(vendorId: string): InvoiceProvider;
-  forPlatform(): InvoiceProvider;
-  /** The vendor wallet's balance for the dashboard, or null (no get_balance, no answer in time). */
-  balanceMsat?(vendorId: string): Promise<number | null>;
+/** The part of a Stripe Event that core reads. */
+export interface StripeEventLike {
+  id: string;
+  type: string;
+  data: { object: Record<string, unknown> };
 }
 
-/** One provider for every wallet: the fake provider in development and tests. */
-export const singleProvider = (p: InvoiceProvider): InvoiceGateway => ({
-  forVendor: () => p,
-  forPlatform: () => p,
-});
+export interface PaymentProvider {
+  /** What is stored in payments.provider. */
+  readonly name: 'stripe' | 'fake';
+  createCheckout(r: CheckoutRequest): Promise<CheckoutCreated>;
+  lookupCheckout(sessionId: string): Promise<CheckoutLookup>;
+  /** Ends an open session so it can no longer be paid. Resolves quietly when it already ended. */
+  expireCheckout(sessionId: string): Promise<void>;
+
+  // Connect
+  createConnectedAccount(v: {
+    vendorId: string;
+    email: string;
+    country?: string | undefined;
+  }): Promise<{ accountId: string }>;
+  accountOnboardingLink(
+    accountId: string,
+    returnUrl: string,
+    refreshUrl: string,
+  ): Promise<{ url: string }>;
+  accountStatus(accountId: string): Promise<AccountStatus>;
+  accountDashboardLink(accountId: string): Promise<{ url: string }>;
+
+  // Webhooks
+  /** Throws WebhookSignatureError when the signature does not match. */
+  parseWebhook(rawBody: Buffer, signature: string | undefined): StripeEventLike;
+}
+
+export class WebhookSignatureError extends Error {}
+
+/** Stripe: 30 minutes to 24 hours after creation. A small margin on both sides absorbs clock differences. */
+export const MIN_CHECKOUT_MS = 30 * 60_000 + 30_000;
+export const MAX_CHECKOUT_MS = 24 * 3_600_000 - 60_000;
+
+export function clampExpiry(requested: Date, now: Date): Date {
+  const t = Math.min(
+    Math.max(requested.getTime(), now.getTime() + MIN_CHECKOUT_MS),
+    now.getTime() + MAX_CHECKOUT_MS,
+  );
+  // Stripe takes whole seconds.
+  return new Date(Math.floor(t / 1000) * 1000);
+}

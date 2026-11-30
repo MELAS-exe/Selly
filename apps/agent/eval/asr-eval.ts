@@ -1,7 +1,7 @@
 // Measures a speech-to-text service on labelled voice notes, before it is switched on (F9, section 8.5).
 //
-//   eval/asr/labels.json   [{ "file": "wo-001.ogg", "language": "wo", "text": "robe bu ñuul bi am nga ko ci 42" }, ...]
-//   eval/asr/wo-001.ogg    the voice notes (webm, ogg or mp4), recorded by native speakers
+//   eval/asr/labels.json   [{ "file": "en-001.ogg", "language": "en", "text": "do you have the black dress in 42" }, ...]
+//   eval/asr/en-001.ogg    the voice notes (webm, ogg or mp4), recorded by native speakers
 //
 //   ASR_URL=https://... ASR_API_KEY=... pnpm --filter @selly/agent asr-eval
 //

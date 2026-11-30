@@ -8,14 +8,14 @@ import {
   setQuantity,
   writeCart,
 } from './cart';
-import { formatMoney, formatOptions, formatSats, toE164 } from './format';
+import { availabilityIn, formatMoney, formatOptions, messageLink, moneyIn, toE164 } from './format';
 
 const line = (id: string, quantity = 1): CartLine => ({
   variant_id: id,
-  product_slug: 'baskets-blanches',
-  title: 'Baskets blanches',
+  product_slug: 'white-sneakers',
+  title: 'White sneakers',
   options: { size: '42' },
-  unit_price: { amount: 20000, currency: 'XOF' },
+  unit_price: { amount: 2000, currency: 'USD' },
   quantity,
 });
 
@@ -63,47 +63,64 @@ describe('cart', () => {
 
   it('round-trips through storage, per shop', () => {
     const s = new MemoryStorage();
-    writeCart('awa-style', [line('a', 2)], s);
-    expect(readCart('awa-style', s)).toEqual([line('a', 2)]);
-    expect(readCart('autre', s)).toEqual([]);
+    writeCart('my-shop', [line('a', 2)], s);
+    expect(readCart('my-shop', s)).toEqual([line('a', 2)]);
+    expect(readCart('other', s)).toEqual([]);
   });
 
   it('drops malformed stored data instead of trusting it', () => {
     const s = new MemoryStorage();
-    s.setItem('selly:cart:awa-style', '{not json');
-    expect(readCart('awa-style', s)).toEqual([]);
-    s.setItem(
-      'selly:cart:awa-style',
-      JSON.stringify([line('a'), { variant_id: 'x', quantity: -2 }]),
-    );
-    expect(readCart('awa-style', s)).toEqual([line('a')]);
+    s.setItem('selly:cart:my-shop', '{not json');
+    expect(readCart('my-shop', s)).toEqual([]);
+    s.setItem('selly:cart:my-shop', JSON.stringify([line('a'), { variant_id: 'x', quantity: -2 }]));
+    expect(readCart('my-shop', s)).toEqual([line('a')]);
   });
 });
 
 describe('format', () => {
-  it('prints FCFA and sats in the fr-SN style', () => {
-    // ICU versions differ on which space they use; only the shape matters here.
-    const plain = (s: string) => s.replace(/\s/g, ' ');
-    expect(plain(formatMoney({ amount: 20000, currency: 'XOF' }))).toBe('20 000 F CFA');
-    expect(plain(formatSats(37664))).toBe('37 664 sats');
+  // ICU versions differ on which space they use; only the shape matters here.
+  const plain = (s: string) => s.replace(/\s/g, ' ');
+
+  it('formats minor units in the amount’s own currency', () => {
+    expect(formatMoney({ amount: 1250, currency: 'USD' })).toBe('$12.50');
+    expect(formatMoney({ amount: 1250, currency: 'JPY' })).toMatch(/1,250/);
+    expect(plain(formatMoney({ amount: 1250, currency: 'EUR' }, 'fr'))).toBe('12,50 €');
+  });
+
+  it('formats through the shop language, with the currency always given', () => {
+    expect(moneyIn('en').money(999, 'GBP')).toBe('£9.99');
+    expect(plain(moneyIn('fr').money(999, 'EUR'))).toBe('9,99 €');
   });
 
   it('describes variant options in plain words', () => {
-    expect(formatOptions({ size: '42', color: 'noir' })).toBe('Taille 42, noir');
+    expect(formatOptions({ size: '42', color: 'black' })).toBe('Size 42, black');
+    expect(formatOptions({ size: '42', color: 'noir' }, 'fr')).toBe('Taille 42, noir');
+  });
+
+  it('words availability in both languages', () => {
+    expect(availabilityIn('en').in_stock).toBe('In stock');
+    expect(availabilityIn('fr').out_of_stock).toBe('Épuisé');
   });
 
   it.each([
-    ['77 123 45 67', '+221771234567'],
-    ['0771234567', '+221771234567'],
-    ['+221 77 123 45 67', '+221771234567'],
-    ['00221771234567', '+221771234567'],
+    ['+1 555 123 4567', '+15551234567'],
     ['+33 6 12 34 56 78', '+33612345678'],
+    ['0044 20 7946 0958', '+442079460958'],
+    ['+221 77 123 45 67', '+221771234567'],
   ])('normalises %s to %s', (input, expected) => {
     expect(toE164(input)).toBe(expected);
   });
 
-  it('rejects text that is not a phone number', () => {
+  it('rejects text that is not an international phone number', () => {
     expect(toE164('abc')).toBeNull();
     expect(toE164('123')).toBeNull();
+    // No country is assumed: a national number without its code is not accepted.
+    expect(toE164('0612345678')).toBeNull();
+  });
+
+  it('builds a message link from an E.164 number only', () => {
+    expect(messageLink('+15551234567')).toBe('https://wa.me/15551234567');
+    expect(messageLink('555 1234')).toBeNull();
+    expect(messageLink(null)).toBeNull();
   });
 });

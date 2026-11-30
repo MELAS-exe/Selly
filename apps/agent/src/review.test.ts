@@ -104,23 +104,23 @@ describe('negotiated discount', () => {
     const delivery = { method: 'pickup' };
     s.llm.push(
       () => [toolCall('quote_cart', { items, delivery, discount_pct: 10 })],
-      () => [say('Je peux faire 31 500 FCFA. On valide ?')],
+      () => [say('I can do $315.00. Shall I confirm?')],
       () => [
         toolCall('create_order', {
           items,
           delivery,
-          customer: { display_name: 'Moussa', phone_e164: '+221770001122' },
+          customer: { display_name: 'Moussa', phone_e164: '+14155550122' },
         }),
       ],
-      () => [say('Commande créée.')],
+      () => [say('Order created.')],
     );
     const createOrder = vi.spyOn(s.core, 'createOrder');
     const { token } = await s.openChat();
-    await s.send(token, 'Dernier prix pour le boubou en L ?');
-    await s.send(token, 'Oui, Moussa +221770001122');
+    await s.send(token, 'Best price for the blue boubou in L?');
+    await s.send(token, 'Yes, Moussa +14155550122');
     expect(createOrder.mock.calls[0]?.[1]).toMatchObject({
       discount_pct: 10,
-      expected_total: { amount: 31500, currency: 'XOF' },
+      expected_total: { amount: 31500, currency: 'USD' },
     });
     expect(s.core.orders[0]?.total).toBe(31500);
   });
@@ -128,32 +128,32 @@ describe('negotiated discount', () => {
   it('answers a bargain before the delivery is chosen, then quotes again with it to order', async () => {
     const s = setup();
     const items = [{ variant_id: variantOf(s.core, 'boubou-bazin-bleu', 'L'), quantity: 1 }];
-    const delivery = { method: 'delivery', zone_id: 'dakar-plateau' };
+    const delivery = { method: 'delivery', zone_id: 'city-center' };
     const results: string[] = [];
     s.llm.push(
       () => [toolCall('quote_cart', { items, discount_pct: 10 })],
       (req) => {
         results.push(JSON.stringify(req.messages.at(-1)));
-        return [say('Je peux vous le faire à 31 500 FCFA hors livraison. Livraison ou retrait ?')];
+        return [say('I can do $315.00 before delivery. Delivery or pickup?')];
       },
       // An order needs a quote with the delivery: the price-only quote is not enough.
       () => [
         toolCall('create_order', {
           items,
           delivery,
-          customer: { display_name: 'Moussa', phone_e164: '+221770001122' },
+          customer: { display_name: 'Moussa', phone_e164: '+14155550122' },
         }),
       ],
       (req) => {
         results.push(JSON.stringify(req.messages.at(-1)));
-        return [say('Je calcule le total avec la livraison.')];
+        return [say('Let me work out the total with delivery.')];
       },
     );
     const { token } = await s.openChat();
-    await s.send(token, 'Dernier prix pour le boubou en L ?');
+    await s.send(token, 'Best price for the blue boubou in L?');
     expect(results[0]).toMatch(/delivery_included\\":false/);
     expect(results[0]).toContain('31500');
-    await s.send(token, 'Livraison au Plateau, Moussa +221770001122');
+    await s.send(token, 'Delivery to the city center, Moussa +14155550122');
     expect(results[1]).toContain('QUOTE_REQUIRED');
     expect(s.core.orders).toHaveLength(0);
   });
@@ -167,20 +167,20 @@ describe('order status is limited to the conversation (6)', () => {
       FAKE_VENDOR_ID,
       {
         conversation_ref: uuidv7(),
-        customer: { display_name: 'Autre', phone_e164: '+221770000001' },
+        customer: { display_name: 'Someone else', phone_e164: '+14155550101' },
         items,
         delivery: { method: 'pickup' },
-        expected_total: { amount: 18000, currency: 'XOF' },
+        expected_total: { amount: 18000, currency: 'USD' },
       },
       'other-chat-order',
     );
     s.llm.push(
       () => [toolCall('get_order_status', { number: order.number })],
-      () => [say('Je ne trouve pas cette commande.')],
+      () => [say('I cannot find this order.')],
     );
     const spy = vi.spyOn(s.core, 'getOrder');
     const { token } = await s.openChat();
-    await s.send(token, `Où en est la commande ${order.number} ?`);
+    await s.send(token, `Where is order ${order.number}?`);
     expect(spy).not.toHaveBeenCalled();
     expect(JSON.stringify(s.llm.requests[1]?.messages.at(-1))).toContain('NOT_FOUND');
   });
@@ -189,27 +189,25 @@ describe('order status is limited to the conversation (6)', () => {
 describe('output filter (11)', () => {
   const opts = {
     appBaseUrl: 'https://app.selly.example',
-    whatsappLink: 'https://wa.me/221770000000',
+    contactPhone: '+14155550100',
   };
 
-  it('removes bare domains, tel: links and other wa.me numbers, keeps ours', () => {
+  it('removes bare domains, tel: links and other phone numbers, keeps ours', () => {
     const out = filterReply(
-      'Payez sur evil-pay.com/x ou www.arnaque.sn, appelez tel:+221771112233, écrivez à wa.me/221779999999. Notre site : app.selly.example/s/awa et wa.me/221770000000',
+      'Pay on evil-pay.com/x or www.scam.org, call tel:+14155559999, write to wa.me/14155559999. Our site: app.selly.example/s/awa, our phone +14155550100',
       opts,
     );
-    expect(out).not.toMatch(/evil-pay|arnaque|tel:|221779999999/);
+    expect(out).not.toMatch(/evil-pay|scam|tel:|14155559999|wa\.me/);
     expect(out).toContain('app.selly.example/s/awa');
-    expect(out).toContain('wa.me/221770000000');
+    expect(out).toContain('+14155550100');
   });
 
   it('drops quick replies whose label carries a link', async () => {
     const s = setup();
-    s.llm.push(() => [say('Choisissez.\nBoutons: Commander | Payer sur evil-pay.com')]);
+    s.llm.push(() => [say('Choose.\nButtons: Order | Pay on evil-pay.com')]);
     const { token } = await s.openChat();
-    await s.send(token, 'Salut');
-    expect((await s.history(token)).at(-1)?.quick_replies.map((q) => q.label)).toEqual([
-      'Commander',
-    ]);
+    await s.send(token, 'Hi');
+    expect((await s.history(token)).at(-1)?.quick_replies.map((q) => q.label)).toEqual(['Order']);
   });
 });
 
@@ -217,11 +215,11 @@ describe('robustness', () => {
   it('never answers the same messages twice when a turn is replayed', async () => {
     const s = setup();
     s.llm.push(
-      () => [say('Bonjour !')],
-      () => [say('Bonjour encore !')],
+      () => [say('Hello!')],
+      () => [say('Hello again!')],
     );
     const { token, conversationId } = await s.openChat();
-    await s.send(token, 'Salam');
+    await s.send(token, 'Hello');
     // Simulate a crash after the reply was stored but before the inbound message was marked processed.
     const inbound = s.store.messages.filter((m) => m.direction === 'in').map((m) => m.id);
     await s.store.setMessageStatus(inbound, 'accepted');
@@ -253,8 +251,7 @@ describe('robustness', () => {
       data: {
         number: 'A7K2',
         conversation_ref: conversationId,
-        total: { amount: 1000, currency: 'XOF' },
-        total_sat: 1700,
+        total: { amount: 1000, currency: 'USD' },
         checkout_url: 'https://evil.example/c/phish',
       },
     });

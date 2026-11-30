@@ -1,14 +1,19 @@
-// Wire types for the vendor side: plans, sign-in, shop, wallet and subscription (docs/api.json).
-// The storefront types live in ./types.ts.
+// Wire types for the vendor side: plans, sign-in, shop, payouts and subscription
+// (.kiro/specs/stripe-email-auth/design.md, section 4). The storefront types live in ./types.ts.
+// Shapes the design does not spell out are assumptions, listed in the hand-over notes of the conversion.
 
 export type PlanId = 'starter' | 'pro' | 'business';
 
+/** Integer minor units plus an ISO 4217 code (@selly/money). */
+export interface PriceMoney {
+  amount: number;
+  currency: string;
+}
+
 export interface PlanPeriod {
   months: 1 | 3 | 12;
-  price_sat: number;
+  price: PriceMoney;
   discount_pct: number;
-  /** At the current BTC/XOF rate. Display only; null when no rate is available. */
-  indicative_xof: number | null;
 }
 
 export interface PlanLimits {
@@ -16,7 +21,7 @@ export interface PlanLimits {
   agent_turns_per_month: number;
   drafts_per_month: number;
   voice_notes: boolean;
-  nostr_dm_alerts: boolean;
+  email_alerts: boolean;
   powered_by_badge: boolean;
   embed_widget: boolean;
   support: 'help_pages' | 'two_working_days' | 'one_working_day';
@@ -25,7 +30,7 @@ export interface PlanLimits {
 export interface Plan {
   id: PlanId;
   name: string;
-  monthly_price_sat: number;
+  monthly_price: PriceMoney;
   periods: PlanPeriod[];
   limits: PlanLimits;
 }
@@ -34,36 +39,18 @@ export interface PlansResponse {
   data: Plan[];
   trial: { plan_id: PlanId; days: number };
   grace_days: number;
-  rate: { xof_per_btc: number; source: string; quoted_at: string } | null;
-}
-
-export interface UnsignedNostrEvent {
-  kind: number;
-  created_at: number;
-  tags: string[][];
-  content: string;
-}
-
-export interface SignedNostrEvent extends UnsignedNostrEvent {
-  id: string;
-  pubkey: string;
-  sig: string;
-}
-
-export interface ChallengeResponse {
-  challenge_id: string;
-  challenge: string;
-  purpose: 'sign_in' | 'step_up' | 'add_key';
-  expires_at: string;
-  event_template: UnsignedNostrEvent;
 }
 
 export interface SessionInfo {
   id: string;
-  pubkey: string;
   created_at: string;
   expires_at: string;
   step_up_expires_at: string | null;
+}
+
+export interface AccountSummary {
+  id: string;
+  email: string;
 }
 
 export interface VendorSummary {
@@ -73,15 +60,16 @@ export interface VendorSummary {
   status: 'active' | 'suspended';
 }
 
-export interface NostrSessionResponse {
+/** Answer of signup, login and GET /auth/me. `vendor` is null for an account that has no shop yet. */
+export interface AuthResponse {
   session: SessionInfo;
-  /** Null for a key that has no shop yet. */
+  account: AccountSummary;
   vendor: VendorSummary | null;
 }
 
 export type LiveBlocker =
-  | 'wallet_missing'
-  | 'wallet_degraded'
+  | 'payouts_missing'
+  | 'payouts_restricted'
   | 'subscription_required'
   | 'subscription_suspended';
 
@@ -89,13 +77,17 @@ export interface Vendor {
   id: string;
   display_name: string;
   slug: string;
-  contact_whatsapp_e164: string | null;
+  contact_phone_e164: string | null;
+  /** ISO 4217. Prices, orders and revenue are in this currency. */
+  currency: string;
+  /** True when core refuses a currency change (the shop already has a product). */
+  currency_locked?: boolean;
   locale: string;
   status: 'active' | 'suspended';
   store_url: string;
-  /** Online: a plan that is not suspended (the trial counts). A wallet is not needed. */
+  /** Online: a plan that is not suspended (the trial counts). Payouts are not needed to be seen. */
   live: boolean;
-  /** Live with a linked wallet: customers can order. */
+  /** Live with Stripe payouts active: customers can order. */
   accepting_orders: boolean;
   live_blockers: LiveBlocker[];
   created_at: string;
@@ -104,24 +96,17 @@ export interface Vendor {
 export interface VendorCreateRequest {
   display_name: string;
   slug: string;
-  contact_whatsapp_e164?: string;
+  currency: string;
+  contact_phone_e164?: string;
 }
 
-export type WalletLinkRequest =
-  | { kind: 'nwc'; uri: string }
-  | { kind: 'lightning_address'; lud16: string };
+export type PayoutsState = 'not_started' | 'pending' | 'active' | 'restricted';
 
-export interface Wallet {
-  kind: 'nwc' | 'lightning_address';
-  status: 'active' | 'degraded' | 'revoked';
-  methods: string[];
-  notifications: boolean;
-  receive_only: boolean;
-  relays: string[];
-  lud16: string | null;
-  balance_sat: number | null;
-  checked_at: string;
-  last_error: string | null;
+export interface PayoutsStatus {
+  status: PayoutsState;
+  charges_enabled: boolean;
+  payouts_enabled: boolean;
+  requirements_due: string[];
 }
 
 export interface SubscriptionState {

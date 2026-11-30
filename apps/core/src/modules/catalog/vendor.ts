@@ -11,7 +11,7 @@ import { insertImages, processUploads } from '../media/images';
 import { currentSubscription, productCount } from '../subscriptions/service';
 import { requireOwnCategory } from './categories';
 import { vendorProductView } from './internal';
-import { type Vendor, vendorSettings } from './store';
+import type { Vendor } from './store';
 
 const { products, productVariants: pv } = core;
 type Product = typeof products.$inferSelect;
@@ -91,11 +91,11 @@ export interface ProductInput {
   title: string;
   description?: string | undefined;
   categoryId?: string | null | undefined;
-  price: { amount: number; currency: 'XOF' | 'SAT' };
+  price: { amount: number; currency: string };
   image_keys?: string[] | undefined;
   variants: {
     options: Record<string, string>;
-    price_override?: { amount: number; currency: 'XOF' | 'SAT' } | undefined;
+    price_override?: { amount: number; currency: string } | undefined;
     on_hand: number;
   }[];
 }
@@ -118,7 +118,7 @@ export async function createVendorProduct(
   input: ProductInput,
   opts: CreateOptions = {},
 ) {
-  const currency = vendorSettings(vendor).pricingCurrency;
+  const currency = vendor.currency;
   const wrong = [
     input.price,
     ...input.variants.flatMap((v) => (v.price_override ? [v.price_override] : [])),

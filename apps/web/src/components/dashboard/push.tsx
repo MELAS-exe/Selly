@@ -2,10 +2,11 @@
 
 // Web Push for the vendor (apps/web/AGENTS.md): register the service worker, subscribe with the VAPID key, send the
 // subscription to core. Offered once after a first paid order seen live, never on the first visit; also a switch
-// in Réglages. Logic from the first dashboard (PR #30), in the draft's design.
+// in the settings. Logic from the first dashboard (PR #30), in the draft's design.
 
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/browser-api';
+import { t } from './format';
 
 const KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? '';
 const DISMISSED = 'selly:push-offer-dismissed';
@@ -78,24 +79,41 @@ function usePushState() {
   return [state, setState] as const;
 }
 
-const TEXT: Record<PushState, string> = {
-  on: 'Activées sur cet appareil.',
-  denied: 'Bloquées par le navigateur : autorisez-les dans les réglages du site.',
-  unconfigured: 'Pas encore disponibles sur ce serveur.',
-  unsupported: 'Ce navigateur ne les gère pas. Installez l’application depuis Chrome ou Safari.',
-  default: 'Une alerte quand une commande est payée ou qu’un client vous attend.',
-  granted: 'Une alerte quand une commande est payée ou qu’un client vous attend.',
+const text = (state: PushState): string => {
+  switch (state) {
+    case 'on':
+      return t('Activées sur cet appareil.', 'On for this device.');
+    case 'denied':
+      return t(
+        'Bloquées par le navigateur : autorisez-les dans les réglages du site.',
+        'Blocked by the browser: allow them in the site settings.',
+      );
+    case 'unconfigured':
+      return t('Pas encore disponibles sur ce serveur.', 'Not available on this server yet.');
+    case 'unsupported':
+      return t(
+        'Ce navigateur ne les gère pas. Installez l’application depuis Chrome ou Safari.',
+        'This browser does not support them. Install the app from Chrome or Safari.',
+      );
+    default:
+      return t(
+        'Une alerte quand une commande est payée ou qu’un client vous attend.',
+        'An alert when an order is paid or a customer is waiting for you.',
+      );
+  }
 };
 
-/** The switch in Réglages. */
+/** The switch in the settings. */
 export function PushToggle() {
   const [state, setState] = usePushState();
   const [busy, setBusy] = useState(false);
   return (
     <div className="info-row" style={{ alignItems: 'center' }}>
       <span style={{ display: 'block' }}>
-        <b style={{ display: 'block', color: 'var(--ink)' }}>Notifications sur cet appareil</b>
-        {TEXT[state]}
+        <b style={{ display: 'block', color: 'var(--ink)' }}>
+          {t('Notifications sur cet appareil', 'Notifications on this device')}
+        </b>
+        {text(state)}
       </span>
       {(state === 'default' || state === 'granted') && (
         <button
@@ -108,7 +126,7 @@ export function PushToggle() {
             setBusy(false);
           }}
         >
-          Activer
+          {t('Activer', 'Turn on')}
         </button>
       )}
     </div>
@@ -134,7 +152,10 @@ export function PushOffer({ trigger }: { trigger: boolean }) {
   return (
     <div className="banner" role="dialog" aria-label="Notifications">
       <span>
-        Une commande vient d’être payée. Être prévenu sur ce téléphone la prochaine fois ?
+        {t(
+          'Une commande vient d’être payée. Être prévenu sur ce téléphone la prochaine fois ?',
+          'An order was just paid. Get notified on this phone next time?',
+        )}
       </span>
       <span style={{ display: 'flex', gap: 8 }}>
         <button
@@ -145,10 +166,10 @@ export function PushOffer({ trigger }: { trigger: boolean }) {
             close();
           }}
         >
-          Activer
+          {t('Activer', 'Turn on')}
         </button>
         <button type="button" className="button small" onClick={close}>
-          Plus tard
+          {t('Plus tard', 'Later')}
         </button>
       </span>
     </div>

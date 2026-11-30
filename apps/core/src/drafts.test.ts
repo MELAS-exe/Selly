@@ -74,9 +74,9 @@ async function upload(cookie: string, bytes = jpeg, type = 'image/jpeg') {
 /** The agent's extraction, in the format of apps/agent/src/vision (toDraftExtracted). */
 const extraction = (title: string, variants: { size: string; stock: number | null }[]) => ({
   title: { value: title, confidence: 0.9, from: 'text' },
-  description: { value: 'Baskets en toile', confidence: 0.7, from: 'image' },
+  description: { value: 'Canvas sneakers', confidence: 0.7, from: 'image' },
   category: { value: 'chaussures', confidence: 0.8, from: 'inferred' },
-  price: { value: { amount: 20000, currency: 'XOF' }, confidence: 0.95, from: 'text' },
+  price: { value: { amount: 20000, currency: 'USD' }, confidence: 0.95, from: 'text' },
   variants: {
     value: variants.map((v) => ({ options: { size: v.size }, stock: v.stock })),
     confidence: 0.6,
@@ -110,8 +110,8 @@ describe('uploads and images', () => {
       cookie: s.cookie,
       headers: { 'idempotency-key': idemKey() },
       body: {
-        title: 'Pagne tissé',
-        price: { amount: 9000, currency: 'XOF' },
+        title: 'Woven basket',
+        price: { amount: 9000, currency: 'USD' },
         image_keys: [key],
         variants: [{ options: {}, on_hand: 2 }],
       },
@@ -151,7 +151,7 @@ describe('uploads and images', () => {
         headers: { 'idempotency-key': idemKey() },
         body: {
           title: 'Sac',
-          price: { amount: 5000, currency: 'XOF' },
+          price: { amount: 5000, currency: 'USD' },
           image_keys: [key],
           variants: [{ options: {}, on_hand: 1 }],
         },
@@ -168,7 +168,7 @@ describe('uploads and images', () => {
       headers: { 'idempotency-key': idemKey() },
       body: {
         title: 'Boubou',
-        price: { amount: 25000, currency: 'XOF' },
+        price: { amount: 25000, currency: 'USD' },
         image_keys: [first],
         variants: [{ options: {}, on_hand: 1 }],
       },
@@ -276,7 +276,7 @@ describe('drafts', () => {
       {
         cookie: s.cookie,
         headers: { 'idempotency-key': restockKey },
-        body: { image_keys: [key], text: 'Ajoute ces baskets à 20 000, 5 paires du 40 au 44' },
+        body: { image_keys: [key], text: 'Add these sneakers at 200, 5 pairs from 40 to 44' },
       },
     );
     expect(created.status, JSON.stringify(created.body)).toBe(202);
@@ -309,7 +309,7 @@ describe('drafts', () => {
         body: {
           draft_id: draftId,
           image_keys: [key],
-          extracted: extraction('Baskets blanches', sizes),
+          extracted: extraction('White sneakers', sizes),
           questions: [
             {
               id: 'stock_split',
@@ -364,7 +364,7 @@ describe('drafts', () => {
       body: { mode: 'new', answers: { stock_split: '5 par pointure' } },
     });
     expect(done.status, JSON.stringify(done.body)).toBe(201);
-    expect(done.body).toMatchObject({ title: 'Baskets blanches', price: { amount: 20000 } });
+    expect(done.body).toMatchObject({ title: 'White sneakers', price: { amount: 20000 } });
     expect(done.body.variants.map((v: { on_hand: number }) => v.on_hand)).toEqual([5, 5, 5, 5, 5]);
     expect(done.body.images).toHaveLength(1);
 
@@ -404,8 +404,8 @@ describe('drafts', () => {
         body: {
           draft_id: null,
           image_keys: [key],
-          input_text: '+2 robes wax en 42 et 1 en 44',
-          extracted: extraction('Robe wax noire', [
+          input_text: '+2 wrap dresses in 42 and 1 in 44',
+          extracted: extraction('Black wrap dress', [
             { size: '42', stock: 2 },
             { size: '44', stock: 1 },
           ]),
@@ -417,10 +417,10 @@ describe('drafts', () => {
     expect(created.body).toMatchObject({ status: 'needs_review', source: 'assistant' });
     expect(created.body.matches[0]).toMatchObject({
       product_id: s.productId,
-      title: 'Robe wax noire',
+      title: 'Black wrap dress',
     });
 
-    // The existing variant is size 42 colour noir; the draft says size 42 only, so it is a new variant there.
+    // The existing variant is size 42 colour black; the draft says size 42 only, so it is a new variant there.
     const res = await call(
       'POST',
       '/internal/v1/vendors/{id}/product-drafts/{draft_id}/confirm',
@@ -431,8 +431,8 @@ describe('drafts', () => {
           target_product_id: s.productId,
           edits: {
             variants: [
-              { options: { size: '42', color: 'noir' }, stock: 2 },
-              { options: { size: '44', color: 'noir' }, stock: 1 },
+              { options: { size: '42', color: 'black' }, stock: 2 },
+              { options: { size: '44', color: 'black' }, stock: 1 },
             ],
           },
         },

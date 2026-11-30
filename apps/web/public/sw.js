@@ -53,7 +53,7 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// Core sends { title, body, url, tag }, already in French.
+// Core sends { title, body, url, tag }, already in the vendor’s language.
 self.addEventListener('push', (event) => {
   let data = {};
   try {

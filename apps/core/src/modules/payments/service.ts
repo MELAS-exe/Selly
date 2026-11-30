@@ -1,16 +1,16 @@
-// Settlement and reconciliation for order invoices (architecture.md sections 4.4, 7.3 and 7.6).
-// Paid means the wallet that received the money confirmed it with lookup_invoice (ADR-06). Subscription
-// invoices will follow the same path once the subscriptions module is built.
+// Settlement and reconciliation for order payments (architecture.md sections 4.4, 7.3 and 7.6).
+// An order is paid when Stripe says its Checkout Session is paid: from the webhook, or from the reconciler's own
+// lookup. Both end in settlePayment, keyed on (provider, provider session id), and both are idempotent.
 import { core } from '@selly/db';
-import { and, eq, gt, inArray, lte, ne } from '@selly/db/orm';
-import type { Context, Database } from '../../context';
-import { sha256Hex } from '../../util';
+import { and, eq, gt, inArray, lte } from '@selly/db/orm';
+import type { Context } from '../../context';
 import { audit, publishEvent } from '../events/outbox';
 import * as inventory from '../inventory/service';
 
-const { invoices, orders, orderItems } = core;
+const { payments, orders, orderItems } = core;
 
-export type SettleResult = 'settled' | 'duplicate' | 'unknown';
+export type SettleResult = 'settled' | 'duplicate' | 'unknown' | 'mismatch';
+type Provider = (typeof payments.$inferSelect)['provider'];
 
 /** The data of every order.* event. checkout_url lets the agent show the order card again. */
 export function orderEventData(appBaseUrl: string, order: typeof orders.$inferSelect) {
@@ -19,41 +19,78 @@ export function orderEventData(appBaseUrl: string, order: typeof orders.$inferSe
     number: order.number,
     channel: order.channel,
     conversation_ref: order.conversationRef,
-    total: { amount: order.totalXof, currency: order.pricingCurrency },
-    total_sat: order.totalMsat / 1000,
+    total: { amount: order.totalAmount, currency: order.currency },
     checkout_url: `${appBaseUrl}/c/${order.publicToken}`,
   };
 }
 
 /**
- * An invoice was paid. Matched by vendor and payment hash together, never by hash alone, so one vendor's wallet
- * can never settle another vendor's order. Idempotent: a second call changes nothing.
+ * A Checkout Session was paid. Matched by provider and session id. When the caller knows what Stripe charged
+ * (`amount`, `currency`), it must equal what we asked for: a payment that does not match settles nothing.
+ * Idempotent: a second call changes nothing.
  */
-export async function settleInvoice(
+export async function settlePayment(
   ctx: Context,
-  input: { vendorId: string; paymentHash: string; preimage?: string },
+  input: {
+    provider: Provider;
+    providerSessionId: string;
+    paymentIntentId?: string | undefined;
+    amount?: number | undefined;
+    currency?: string | undefined;
+  },
 ): Promise<SettleResult> {
   const now = ctx.now();
-  if (input.preimage && sha256Hex(Buffer.from(input.preimage, 'hex')) !== input.paymentHash) {
-    throw new Error('preimage does not match the payment hash');
-  }
   return ctx.db.transaction(async (tx) => {
-    const [inv] = await tx
+    const [pay] = await tx
       .select()
-      .from(invoices)
+      .from(payments)
       .where(
-        and(eq(invoices.vendorId, input.vendorId), eq(invoices.paymentHash, input.paymentHash)),
+        and(
+          eq(payments.provider, input.provider),
+          eq(payments.providerSessionId, input.providerSessionId),
+        ),
       );
-    if (!inv) return 'unknown';
+    if (!pay) return 'unknown';
+
+    if (
+      (input.amount !== undefined && input.amount !== pay.amount) ||
+      (input.currency !== undefined && input.currency.toUpperCase() !== pay.currency)
+    ) {
+      ctx.log.error(
+        {
+          paymentId: pay.id,
+          expected: [pay.amount, pay.currency],
+          got: [input.amount, input.currency],
+        },
+        'payment does not match the amount we asked for: not settled',
+      );
+      await audit(tx, {
+        actor: 'system',
+        action: 'payment.mismatch',
+        target: pay.orderId,
+        details: {
+          payment_id: pay.id,
+          expected: { amount: pay.amount, currency: pay.currency },
+          got: { amount: input.amount ?? null, currency: input.currency ?? null },
+        },
+      });
+      return 'mismatch';
+    }
 
     const claimed = await tx
-      .update(invoices)
-      .set({ status: 'settled', settledAt: now, preimage: input.preimage ?? null })
-      .where(and(eq(invoices.id, inv.id), ne(invoices.status, 'settled')))
-      .returning({ id: invoices.id });
+      .update(payments)
+      .set({
+        status: 'paid',
+        paidAt: now,
+        providerPaymentIntentId: input.paymentIntentId ?? pay.providerPaymentIntentId,
+      })
+      .where(
+        and(eq(payments.id, pay.id), inArray(payments.status, ['pending', 'expired', 'cancelled'])),
+      )
+      .returning({ id: payments.id });
     if (claimed.length === 0) return 'duplicate';
 
-    const [order] = await tx.select().from(orders).where(eq(orders.id, inv.orderId)).for('update');
+    const [order] = await tx.select().from(orders).where(eq(orders.id, pay.orderId)).for('update');
     if (!order) return 'unknown';
 
     let becamePaid = false;
@@ -65,7 +102,7 @@ export async function settleInvoice(
         .where(eq(orders.id, order.id));
       becamePaid = true;
     } else if (order.status === 'expired' || order.status === 'cancelled') {
-      // A late payment: the invoice cannot be withdrawn from the payer's wallet. Take the order if stock allows.
+      // A late payment: the customer paid a session that was open on their screen. Take the order if stock allows.
       if (await inventory.canReserve(tx, order.id)) {
         const items = await tx
           .select({ variantId: orderItems.variantId, quantity: orderItems.quantity })
@@ -91,11 +128,17 @@ export async function settleInvoice(
         .where(eq(orders.id, order.id));
     }
 
+    // Any other session still open for this order must not take a second payment.
+    await tx
+      .update(payments)
+      .set({ status: 'cancelled' })
+      .where(and(eq(payments.orderId, order.id), eq(payments.status, 'pending')));
+
     await audit(tx, {
       actor: 'system',
       action: becamePaid ? 'order.paid' : 'order.paid_attention',
       target: order.id,
-      details: { payment_hash: input.paymentHash },
+      details: { payment_id: pay.id, provider_session_id: pay.providerSessionId },
     });
     if (becamePaid) {
       await publishEvent(tx, {
@@ -110,22 +153,41 @@ export async function settleInvoice(
   });
 }
 
+/** Ends sessions that can no longer be paid, outside any transaction. A failure is logged: the session expires alone. */
+export async function expireSessions(
+  ctx: Context,
+  sessions: { provider: Provider; providerSessionId: string }[],
+) {
+  for (const s of sessions) {
+    if (s.provider !== ctx.payments.name) continue;
+    try {
+      await ctx.payments.expireCheckout(s.providerSessionId);
+    } catch (err) {
+      ctx.log.warn(
+        { err: String(err), session: s.providerSessionId },
+        'could not expire the checkout',
+      );
+    }
+  }
+}
+
 /** Unpaid and past its deadline: free the stock and tell the agent. A conditional update, so it runs once. */
 export async function expireOrder(ctx: Context, orderId: string): Promise<boolean> {
   const now = ctx.now();
-  return ctx.db.transaction(async (tx) => {
+  const ended = await ctx.db.transaction(async (tx) => {
     const rows = await tx
       .update(orders)
       .set({ status: 'expired', updatedAt: now })
       .where(and(eq(orders.id, orderId), eq(orders.status, 'pending_payment')))
       .returning();
     const order = rows[0];
-    if (!order) return false;
+    if (!order) return null;
     await inventory.release(tx, order.id, 'system');
-    await tx
-      .update(invoices)
+    const sessions = await tx
+      .update(payments)
       .set({ status: 'expired' })
-      .where(and(eq(invoices.orderId, order.id), eq(invoices.status, 'pending')));
+      .where(and(eq(payments.orderId, order.id), eq(payments.status, 'pending')))
+      .returning({ provider: payments.provider, providerSessionId: payments.providerSessionId });
     await publishEvent(tx, {
       type: 'order.expired',
       vendorId: order.vendorId,
@@ -133,81 +195,58 @@ export async function expireOrder(ctx: Context, orderId: string): Promise<boolea
       data: orderEventData(ctx.config.APP_BASE_URL, order),
       now,
     });
-    return true;
+    return sessions;
   });
+  if (!ended) return false;
+  await expireSessions(ctx, ended);
+  return true;
 }
 
-/**
- * A wallet notification says an invoice was paid. The notification only triggers a direct lookup on the wallet
- * that made the invoice (ADR-06); the order is paid only if that lookup says settled.
- */
-export async function confirmPayment(
-  ctx: Context,
-  n: { vendorId: string; walletConnectionId: string; paymentHash: string },
-): Promise<SettleResult | 'pending'> {
-  const [inv] = await ctx.db
-    .select()
-    .from(invoices)
-    .where(
-      and(
-        eq(invoices.vendorId, n.vendorId),
-        eq(invoices.walletConnectionId, n.walletConnectionId),
-        eq(invoices.paymentHash, n.paymentHash),
-      ),
-    );
-  if (!inv) return 'unknown'; // a payment for something else, e.g. the vendor's own invoices
-  if (inv.status === 'settled') return 'duplicate';
-  const state = await ctx.invoices.forVendor(n.vendorId).lookupInvoice({
-    vendorId: n.vendorId,
-    walletConnectionId: n.walletConnectionId,
-    paymentHash: n.paymentHash,
-    verifyUrl: inv.verifyUrl,
-  });
-  if (!state.settled) return 'pending';
-  return settleInvoice(ctx, {
-    vendorId: n.vendorId,
-    paymentHash: n.paymentHash,
-    preimage: state.preimage,
-  });
-}
-
-/** How long past its deadline an order may wait for a wallet that cannot be reached, before it expires anyway. */
-const UNREACHABLE_WALLET_GRACE_MS = 30 * 60_000;
+/** How long past its deadline an order may wait for a provider that cannot be reached, before it expires anyway. */
+const UNREACHABLE_PROVIDER_GRACE_MS = 30 * 60_000;
 
 /**
- * One reconciliation pass (architecture.md section 7.3). Asks the wallet about every open invoice, settles the paid
- * ones, then expires orders past their deadline after one last look. Notifications only make this faster.
- * An order whose wallet cannot be asked waits up to 30 more minutes: a payment that comes later is still recorded
- * as a late payment (architecture.md section 4.4).
+ * One reconciliation pass (architecture.md section 7.3). Asks Stripe about every open session, settles the paid
+ * ones, then expires orders past their deadline after one last look. Webhooks only make this faster.
+ * An order whose session cannot be looked up waits up to 30 more minutes: a payment that arrives later is still
+ * recorded (settlePayment accepts it on an expired order).
  */
 export async function reconcileOnce(ctx: Context, log?: { warn: (o: object, m: string) => void }) {
   const now = ctx.now();
   const open = await ctx.db
-    .select({ invoice: invoices })
-    .from(invoices)
-    .innerJoin(orders, eq(orders.id, invoices.orderId))
-    .where(and(eq(invoices.status, 'pending'), eq(orders.status, 'pending_payment')))
+    .select({ payment: payments })
+    .from(payments)
+    .innerJoin(orders, eq(orders.id, payments.orderId))
+    .where(
+      and(
+        eq(payments.status, 'pending'),
+        eq(orders.status, 'pending_payment'),
+        eq(payments.provider, ctx.payments.name),
+      ),
+    )
     .limit(200);
 
   const lookupFailed = new Set<string>();
-  for (const { invoice } of open) {
+  for (const { payment } of open) {
     try {
-      const found = await ctx.invoices.forVendor(invoice.vendorId).lookupInvoice({
-        vendorId: invoice.vendorId,
-        walletConnectionId: invoice.walletConnectionId,
-        paymentHash: invoice.paymentHash,
-        verifyUrl: invoice.verifyUrl,
-      });
-      if (found.settled) {
-        await settleInvoice(ctx, {
-          vendorId: invoice.vendorId,
-          paymentHash: invoice.paymentHash,
-          preimage: found.preimage,
+      const found = await ctx.payments.lookupCheckout(payment.providerSessionId);
+      if (found.status === 'paid') {
+        await settlePayment(ctx, {
+          provider: payment.provider,
+          providerSessionId: payment.providerSessionId,
+          paymentIntentId: found.paymentIntentId,
+          amount: found.amount,
+          currency: found.currency,
         });
+      } else if (found.status === 'expired') {
+        await ctx.db
+          .update(payments)
+          .set({ status: 'expired' })
+          .where(and(eq(payments.id, payment.id), eq(payments.status, 'pending')));
       }
     } catch (err) {
-      lookupFailed.add(invoice.orderId);
-      log?.warn({ err: String(err), invoice: invoice.id }, 'lookup_invoice failed');
+      lookupFailed.add(payment.orderId);
+      log?.warn({ err: String(err), payment: payment.id }, 'checkout lookup failed');
     }
   }
 
@@ -217,22 +256,22 @@ export async function reconcileOnce(ctx: Context, log?: { warn: (o: object, m: s
     .where(and(eq(orders.status, 'pending_payment'), lte(orders.expiresAt, now)));
   let expired = 0;
   for (const o of due) {
-    const waitForWallet =
-      lookupFailed.has(o.id) && now.getTime() < o.expiresAt.getTime() + UNREACHABLE_WALLET_GRACE_MS;
-    if (!waitForWallet && (await expireOrder(ctx, o.id))) expired++;
+    const waitForProvider =
+      lookupFailed.has(o.id) &&
+      now.getTime() < o.expiresAt.getTime() + UNREACHABLE_PROVIDER_GRACE_MS;
+    if (!waitForProvider && (await expireOrder(ctx, o.id))) expired++;
   }
 
   return { checked: open.length, expired };
 }
 
-/** How long after its expiry an invoice is still looked up: payers sometimes pay a stale invoice. */
+/** How long after its expiry a session is still looked up: payers sometimes pay a page they left open. */
 export const LATE_PAYMENT_WINDOW_MS = 24 * 60 * 60_000;
 
 /**
- * Looks up invoices that expired or were cancelled in the last 24 hours (architecture.md section 4.4). A regular
- * Lightning invoice cannot be withdrawn, so one paid late is still recorded: the order becomes paid if stock allows,
- * or is flagged for a refund. Runs every few minutes on the job leader; wallet notifications catch most of these
- * sooner.
+ * Looks up sessions that expired or were cancelled in the last 24 hours (architecture.md section 4.4). One paid
+ * late is still recorded: the order becomes paid if stock allows, or is flagged for a refund. Runs every few minutes
+ * on the job leader.
  */
 export async function reconcileLateOnce(
   ctx: Context,
@@ -241,34 +280,32 @@ export async function reconcileLateOnce(
   const now = ctx.now();
   const stale = await ctx.db
     .select()
-    .from(invoices)
+    .from(payments)
     .where(
       and(
-        inArray(invoices.status, ['expired', 'cancelled']),
-        gt(invoices.expiresAt, new Date(now.getTime() - LATE_PAYMENT_WINDOW_MS)),
+        inArray(payments.status, ['expired', 'cancelled']),
+        eq(payments.provider, ctx.payments.name),
+        gt(payments.expiresAt, new Date(now.getTime() - LATE_PAYMENT_WINDOW_MS)),
       ),
     )
     .limit(500);
   let settled = 0;
-  for (const inv of stale) {
+  for (const pay of stale) {
     try {
-      const found = await ctx.invoices.forVendor(inv.vendorId).lookupInvoice({
-        vendorId: inv.vendorId,
-        walletConnectionId: inv.walletConnectionId,
-        paymentHash: inv.paymentHash,
-        verifyUrl: inv.verifyUrl,
-      });
+      const found = await ctx.payments.lookupCheckout(pay.providerSessionId);
       if (
-        found.settled &&
-        (await settleInvoice(ctx, {
-          vendorId: inv.vendorId,
-          paymentHash: inv.paymentHash,
-          preimage: found.preimage,
+        found.status === 'paid' &&
+        (await settlePayment(ctx, {
+          provider: pay.provider,
+          providerSessionId: pay.providerSessionId,
+          paymentIntentId: found.paymentIntentId,
+          amount: found.amount,
+          currency: found.currency,
         })) === 'settled'
       )
         settled++;
     } catch (err) {
-      log?.warn({ err: String(err), invoice: inv.id }, 'late lookup_invoice failed');
+      log?.warn({ err: String(err), payment: pay.id }, 'late checkout lookup failed');
     }
   }
   return { checked: stale.length, settled };

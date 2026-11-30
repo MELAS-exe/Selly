@@ -45,8 +45,8 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
-  # The whole stack in Docker (infra/e2e): two core processes, PostgreSQL, S3, a relay, then 35 checks from the
-  # outside with fake NWC wallets (apps/core/scripts/stack-e2e.mts).
+  # The whole stack in Docker (infra/e2e): two core processes, PostgreSQL, S3, then checks from the
+  # outside with the fake payment provider (apps/core/scripts/stack-e2e.mts).
   stack-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -61,8 +61,6 @@ jobs:
       - name: Start the stack
         working-directory: infra/e2e
         run: |
-          export SECRETS_KEK_V1=$(openssl rand -base64 32)
-          echo "SECRETS_KEK_V1=$SECRETS_KEK_V1" >> "$GITHUB_ENV"
           docker compose up -d --build
           for port in 4000 4001; do
             for i in $(seq 1 90); do

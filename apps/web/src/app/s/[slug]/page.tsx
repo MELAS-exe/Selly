@@ -21,7 +21,7 @@ import { QuickAdd } from '@/components/storefront/quick-add';
 import { ShareButton } from '@/components/storefront/share-button';
 import { Visual } from '@/components/storefront/visual';
 import { getStore, searchProducts } from '@/lib/core';
-import { availabilityIn, moneyIn } from '@/lib/format';
+import { availabilityIn, messageLink, moneyIn } from '@/lib/format';
 import { heroCopy } from '@/lib/hero';
 import { type Lang, langOf, type T, translator } from '@/lib/i18n';
 import type { ProductSummary, StorePublic } from '@/lib/types';
@@ -37,8 +37,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const t = translator(langOf(store.locale));
   const n = products.length;
   const description = t(
-    `${n} article${n > 1 ? 's' : ''}, livraison à Dakar, paiement en bitcoin.`,
-    `${n} item${n > 1 ? 's' : ''}, delivery in Dakar, payment in bitcoin.`,
+    `${n} article${n > 1 ? 's' : ''}, paiement sécurisé par carte.`,
+    `${n} item${n > 1 ? 's' : ''}, secure card payment.`,
   );
   const image = products.find((p) => p.image)?.image;
   return {
@@ -113,7 +113,7 @@ function Hero({
 }) {
   const { money } = moneyIn(lang);
   const address = pickupAddress(store);
-  const hero = heroCopy(store.display_name, store.branding?.hero);
+  const hero = heroCopy(store.display_name, store.branding?.hero, lang);
   return (
     <section
       id="top"
@@ -190,12 +190,12 @@ function Hero({
                   </span>
                   {/* On a phone the price goes under the name: beside it, the two collide. */}
                   <span className="sf-figure mt-1 block text-lg sm:hidden">
-                    {money(featured.price)}
+                    {money(featured.price.amount, featured.price.currency)}
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-3">
                   <span className="sf-figure hidden text-2xl whitespace-nowrap sm:inline">
-                    {money(featured.price)}
+                    {money(featured.price.amount, featured.price.currency)}
                   </span>
                   <span
                     aria-hidden="true"
@@ -223,7 +223,9 @@ function Hero({
                   <span className="sf-serif mt-2 block truncate px-1 text-lg leading-tight font-semibold">
                     {second.title}
                   </span>
-                  <span className="sf-figure block px-1 pb-1 text-base">{money(second.price)}</span>
+                  <span className="sf-figure block px-1 pb-1 text-base">
+                    {money(second.price.amount, second.price.currency)}
+                  </span>
                 </Link>
               </div>
             )}
@@ -350,7 +352,7 @@ function Card({
         {/* A narrow card puts the button under the price rather than past its edge. */}
         <div className="mt-4 flex flex-wrap items-end justify-between gap-x-2 gap-y-3">
           <span className="sf-figure text-lg leading-none whitespace-nowrap sm:text-[1.375rem]">
-            {money(p.price)}
+            {money(p.price.amount, p.price.currency)}
           </span>
           <QuickAdd
             slug={slug}
@@ -385,6 +387,7 @@ export default async function StorePage({ params, searchParams }: Params) {
   const filtered = Boolean(q || stockOnly || filters.category);
   const lang = langOf(store.locale);
   const t = translator(lang);
+  const contact = messageLink(store.contact_phone_e164);
 
   return (
     <main>
@@ -504,7 +507,7 @@ export default async function StorePage({ params, searchParams }: Params) {
           <p className="text-d-ink-soft" aria-live="polite">
             <span className="tnum font-semibold text-[var(--sf-ink)]">{products.length}</span>{' '}
             {products.length > 1 ? t('trouvailles', 'finds') : t('trouvaille', 'find')} ·{' '}
-            {t('Prix en FCFA', 'Prices in FCFA')}
+            {t(`Prix en ${store.currency}`, `Prices in ${store.currency}`)}
           </p>
           {store.chat.enabled && (
             <span className="hidden text-[0.9375rem] text-d-ink-soft sm:block">
@@ -600,13 +603,13 @@ export default async function StorePage({ params, searchParams }: Params) {
                     : t('Écrire à Selly', 'Write to Selly')}
                 </AskButton>
               )}
-              {store.whatsapp_link && (
+              {contact && (
                 <a
-                  href={store.whatsapp_link}
+                  href={contact}
                   rel="noopener"
                   className="sf-btn sf-btn-ghost !border-d-paper/40 !text-d-paper"
                 >
-                  WhatsApp
+                  {t('Écrire à la boutique', 'Message the shop')}
                 </a>
               )}
               <ShareButton

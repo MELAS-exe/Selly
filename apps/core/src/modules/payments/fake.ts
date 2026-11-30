@@ -1,53 +1,132 @@
 import { randomBytes } from 'node:crypto';
-import { sha256Hex } from '../../util';
-import type { InvoiceLookup, InvoiceProvider, MadeInvoice, MakeInvoiceRequest } from './provider';
+import {
+  type AccountStatus,
+  type CheckoutCreated,
+  type CheckoutLookup,
+  type CheckoutRequest,
+  clampExpiry,
+  type PaymentProvider,
+  type StripeEventLike,
+  WebhookSignatureError,
+} from './provider';
 
-const BECH = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+interface FakeSession {
+  request: CheckoutRequest;
+  expiresAt: Date;
+  paid: boolean;
+  expired: boolean;
+  paymentIntentId: string;
+}
 
 /**
- * In-memory Lightning wallet for development and tests. Invoices are well-formed strings but not payable.
- * Call pay() to simulate the customer paying. Never use in production.
+ * Stripe in memory, for development and tests: no network. A checkout "page" is `${APP_BASE_URL}/dev/fake-checkout/<id>`;
+ * markPaid() simulates the customer paying. Every vendor counts as fully onboarded. Never use in production.
  */
-export class FakeInvoiceProvider implements InvoiceProvider {
-  private readonly invoices = new Map<string, { preimage: string; settled: boolean }>();
+export class FakePaymentProvider implements PaymentProvider {
+  readonly name = 'fake' as const;
+  private readonly sessions = new Map<string, FakeSession>();
+  /** Test switch: the next createCheckout fails like an unreachable Stripe. */
   failNext = false;
 
-  constructor(private readonly now: () => Date = () => new Date()) {}
+  constructor(
+    private readonly appBaseUrl: string,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
 
-  async makeInvoice(req: MakeInvoiceRequest): Promise<MadeInvoice> {
+  async createCheckout(r: CheckoutRequest): Promise<CheckoutCreated> {
     if (this.failNext) {
       this.failNext = false;
-      throw new Error('fake wallet is offline');
+      throw new Error('fake payment provider is offline');
     }
-    const preimage = randomBytes(32).toString('hex');
-    const paymentHash = sha256Hex(Buffer.from(preimage, 'hex'));
-    const body = Array.from(randomBytes(120), (b) => BECH[b % 32]).join('');
-    this.invoices.set(paymentHash, { preimage, settled: false });
+    const sessionId = `cs_fake_${randomBytes(12).toString('hex')}`;
+    const expiresAt = clampExpiry(r.expiresAt, this.now());
+    this.sessions.set(sessionId, {
+      request: r,
+      expiresAt,
+      paid: false,
+      expired: false,
+      paymentIntentId: `pi_fake_${randomBytes(8).toString('hex')}`,
+    });
+    return { sessionId, url: `${this.appBaseUrl}/dev/fake-checkout/${sessionId}`, expiresAt };
+  }
+
+  async lookupCheckout(sessionId: string): Promise<CheckoutLookup> {
+    const s = this.sessions.get(sessionId);
+    if (!s) throw new Error(`unknown fake session ${sessionId}`);
+    if (s.paid)
+      return {
+        status: 'paid',
+        paymentIntentId: s.paymentIntentId,
+        amount: s.request.amount,
+        currency: s.request.currency,
+      };
+    return { status: s.expired || this.now() >= s.expiresAt ? 'expired' : 'open' };
+  }
+
+  async expireCheckout(sessionId: string): Promise<void> {
+    const s = this.sessions.get(sessionId);
+    if (s && !s.paid) s.expired = true;
+  }
+
+  async createConnectedAccount(v: { vendorId: string }) {
+    return { accountId: `acct_fake_${v.vendorId.replace(/-/g, '').slice(0, 16)}` };
+  }
+
+  async accountOnboardingLink(accountId: string, returnUrl: string) {
     return {
-      source: 'nwc',
-      walletConnectionId: null,
-      bolt11: `lnbc${req.amountMsat / 1000}n1p${body}`,
-      paymentHash,
-      amountMsat: req.amountMsat,
-      expiresAt: new Date(this.now().getTime() + req.expirySeconds * 1000),
+      url: `${this.appBaseUrl}/dev/fake-onboarding/${accountId}?return=${encodeURIComponent(returnUrl)}`,
     };
   }
 
-  async lookupInvoice({
-    paymentHash,
-  }: {
-    vendorId: string;
-    paymentHash: string;
-  }): Promise<InvoiceLookup> {
-    const inv = this.invoices.get(paymentHash);
-    return inv?.settled ? { settled: true, preimage: inv.preimage } : { settled: false };
+  async accountStatus(): Promise<AccountStatus> {
+    return {
+      chargesEnabled: true,
+      payoutsEnabled: true,
+      detailsSubmitted: true,
+      requirementsDue: [],
+    };
   }
 
-  /** Test helper: the customer pays this invoice. */
-  pay(paymentHash: string): string {
-    const inv = this.invoices.get(paymentHash);
-    if (!inv) throw new Error('unknown invoice');
-    inv.settled = true;
-    return inv.preimage;
+  async accountDashboardLink(accountId: string) {
+    return { url: `${this.appBaseUrl}/dev/fake-dashboard/${accountId}` };
+  }
+
+  parseWebhook(_rawBody: Buffer, _signature: string | undefined): StripeEventLike {
+    throw new WebhookSignatureError('The fake payment provider has no webhooks.');
+  }
+
+  // ------------------------------------------------------------------ test and demo helpers
+
+  /** The customer pays this session. It stays payable after it expired, like a payer who was already on the page. */
+  markPaid(sessionId: string): { paymentIntentId: string } {
+    const s = this.sessions.get(sessionId);
+    if (!s) throw new Error(`unknown fake session ${sessionId}`);
+    s.paid = true;
+    return { paymentIntentId: s.paymentIntentId };
+  }
+
+  /** What the fake checkout page shows, or null for an unknown session. */
+  session(sessionId: string) {
+    const s = this.sessions.get(sessionId);
+    if (!s) return null;
+    return {
+      session_id: sessionId,
+      kind: s.request.kind,
+      reference: s.request.reference,
+      amount: s.request.amount,
+      currency: s.request.currency,
+      description: s.request.description,
+      status: s.paid ? 'paid' : s.expired || this.now() >= s.expiresAt ? 'expired' : 'open',
+      expires_at: s.expiresAt.toISOString(),
+      success_url: s.request.successUrl,
+      cancel_url: s.request.cancelUrl,
+      application_fee_amount: s.request.applicationFeeAmount ?? 0,
+      connected_account_id: s.request.connectedAccountId ?? null,
+    };
+  }
+
+  /** The request core made for a session, as Stripe would have received it. */
+  requestOf(sessionId: string): CheckoutRequest | null {
+    return this.sessions.get(sessionId)?.request ?? null;
   }
 }

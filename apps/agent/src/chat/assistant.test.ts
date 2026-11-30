@@ -8,7 +8,7 @@ const extraction: Extraction = {
   title: { value: 'Baskets montantes', confidence: 0.9, from: 'image' },
   description: { value: 'Baskets montantes en toile.', confidence: 0.8, from: 'image' },
   category: { value: 'chaussures', confidence: 0.8, from: 'inferred' },
-  price: { value: { amount: 20000, currency: 'XOF' }, confidence: 0.95, from: 'text' },
+  price: { value: { amount: 20000, currency: 'USD' }, confidence: 0.95, from: 'text' },
   variants: {
     value: ['40', '41', '42', '43', '44'].map((size) => ({
       options: { size, color: null },
@@ -20,14 +20,14 @@ const extraction: Extraction = {
   questions: [
     {
       id: 'stock_split',
-      text: '5 au total ou 5 par pointure ?',
-      choices: ['5 au total', '5 par pointure'],
+      text: '5 in total or 5 per size?',
+      choices: ['5 in total', '5 per size'],
     },
   ],
 };
 
 describe('vendor assistant', () => {
-  it('turns a photo and a sentence into a draft, asks the question, and publishes after Valider', async () => {
+  it('turns a photo and a sentence into a draft, asks the question, and publishes after Confirm', async () => {
     const s = setup({
       imageResolver: async (key) => ({
         type: 'image',
@@ -51,7 +51,7 @@ describe('vendor assistant', () => {
         });
         return [say(JSON.stringify(extraction))];
       },
-      () => [say('Baskets montantes à 20 000 FCFA, du 40 au 44. 5 au total ou 5 par pointure ?')],
+      () => [say('High-top sneakers at $200.00, from 40 to 44. 5 in total or 5 per size?')],
     );
     const res = await s.app.inject({
       method: 'POST',
@@ -66,10 +66,10 @@ describe('vendor assistant', () => {
     expect(res.statusCode).toBe(200);
     const turn = res.json();
     expect(turn.message).toMatchObject({ author: 'vendor', status: 'processed' });
-    expect(turn.reply.text).toContain('5 au total ou 5 par pointure ?');
+    expect(turn.reply.text).toContain('5 in total or 5 per size?');
     expect(turn.reply.quick_replies.map((q: { label: string }) => q.label)).toEqual([
-      '5 au total',
-      '5 par pointure',
+      '5 in total',
+      '5 per size',
     ]);
     expect(s.core.usage.drafts).toBe(1);
 
@@ -83,12 +83,12 @@ describe('vendor assistant', () => {
         toolCall('answer_draft_question', {
           draft_id: draftId,
           question_id: 'stock_split',
-          answer: '5 par pointure',
+          answer: '5 per size',
         }),
       ],
       () => [
         say(
-          'Baskets montantes, 20 000 FCFA, du 40 au 44, 5 par pointure. Je valide ?\nBoutons: Valider | Modifier',
+          'High-top sneakers, $200.00, from 40 to 44, 5 per size. Shall I publish it?\nButtons: Confirm | Edit',
         ),
       ],
       () => [toolCall('confirm_product_draft', { draft_id: draftId, mode: 'new' })],
@@ -105,7 +105,7 @@ describe('vendor assistant', () => {
       method: 'POST',
       url: '/api/v1/assistant/messages',
       headers: s.vendorHeaders,
-      payload: { client_message_id: 'assist-0003', text: 'Valider' },
+      payload: { client_message_id: 'assist-0003', text: 'Confirm' },
     });
     expect(done.json().reply.text).toBe('Ajouté au catalogue.');
     expect(s.core.products.length).toBe(before + 1);
@@ -117,7 +117,7 @@ describe('vendor assistant', () => {
       method: 'POST',
       url: '/api/v1/assistant/messages',
       headers: s.vendorHeaders,
-      payload: { client_message_id: 'assist-0003', text: 'Valider' },
+      payload: { client_message_id: 'assist-0003', text: 'Confirm' },
     });
     expect(retry.json().reply.id).toBe(done.json().reply.id);
     expect(s.llm.requests.length).toBe(calls);
@@ -173,7 +173,7 @@ describe('internal API', () => {
     const s = setup();
     s.llm.push(
       () => [toolCall('get_shop_info', { topic: 'delivery' })],
-      () => [say('Livraison à Dakar Plateau : 1 000 FCFA.')],
+      () => [say('Delivery to the city center: $10.00.')],
     );
     const res = await s.app.inject({
       method: 'POST',
@@ -182,7 +182,7 @@ describe('internal API', () => {
       payload: { vendor_id: FAKE_VENDOR_ID, message_text: 'Vous livrez où ?' },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json().reply.text).toBe('Livraison à Dakar Plateau : 1 000 FCFA.');
+    expect(res.json().reply.text).toBe('Delivery to the city center: $10.00.');
     expect(res.json().tool_calls).toEqual([
       { name: 'get_shop_info', arguments: { topic: 'delivery' }, ok: true },
     ]);

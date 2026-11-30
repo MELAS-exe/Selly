@@ -34,16 +34,16 @@ Common style line for all six: "Same character as the reference image, exact sam
 3. `features/assistant.png`: The mascot with a large friendly speech bubble that contains a heart and a small shopping bag icon, one hand waving.
 4. `features/ordering.png`: The mascot pushing a small shopping cart with two boxes inside, a green check mark floating above.
 5. `features/stock.png`: The mascot standing next to a small stack of three boxes, holding a magnifying glass, a green check mark badge on the top box.
-6. `features/payments.png`: The mascot holding a big round coin with a lightning bolt on it, little sparks around the coin.
+6. `features/payments.png`: The mascot holding up a bank card with a simple card-chip icon and a green check mark, little sparks around the card, as if a card payment just went through.
 
 ---
 
 ## C. Commerce and gallery photos, 5 files
 
-Photoreal, natural warm light, calm muted palette with small touches of deep green, editorial look, no readable text or logos, no recognizable faces.
+Photoreal, natural warm light, calm muted palette with small touches of deep green, editorial look, no readable text or logos, no recognizable faces. International tone: small independent vendors from many places, a mix of ages and backgrounds, global small-business storefronts. Card and Stripe-style checkout only, nothing that points to one country or to crypto.
 
 1. `gallery/boutique.jpg` (landscape 16:9, 1600x900): Interior of a bright, minimalist clothing boutique, light wood shelves and clothing rails, plants, soft daylight from a large window, empty of customers.
 2. `gallery/packing.jpg` (landscape 16:10, 1600x1000): Close-up of a seller's hands wrapping a small parcel in kraft paper on a wooden counter, a smartphone leaning beside it, twine and a pair of scissors.
-3. `gallery/market.jpg` (portrait 3:4, 900x1200): A colorful market stall in Dakar, Senegal, with hanging wax-print fabrics and folded cloth on a table, warm afternoon light, shallow depth of field.
+3. `gallery/market.jpg` (portrait 3:4, 900x1200): A colorful independent market stall with hanging printed fabrics and folded cloth on a table, warm afternoon light, shallow depth of field, a small card reader and a smartphone on the counter.
 4. `gallery/sneakers.jpg` (portrait 3:4, 900x1200): A sneaker store wall with sneakers displayed on clean floating shelves, a few boxes stacked below, soft overhead lighting.
 5. `gallery/gallery.jpg` (portrait 3:4, 900x1200): A quiet art gallery with white walls, a few framed abstract artworks and a ceramic vase on a plinth, soft natural light, polished concrete floor.

@@ -1,5 +1,5 @@
 // One leader among core processes, for the work that must run once: the reconciler, the outbox dispatcher, the
-// subscription and housekeeping jobs, wallet notification subscriptions and the pairing watcher
+// subscription and housekeeping jobs
 // (architecture.md section 3.6: "elected with a PostgreSQL advisory lock"). HTTP requests run on every process.
 //
 // The lock is a session-level advisory lock held on a dedicated connection: it lasts as long as that connection.

@@ -11,13 +11,9 @@ import { type AsrProvider, type AudioUploads, MIN_ASR_CONFIDENCE } from '../asr'
 import type { AgentReply } from '../channels/types';
 import type { CoreClient } from '../core/client';
 import type { AgentProfile, NotificationRequest } from '../core/types';
-import {
-  type AgentEngine,
-  FIXED_HANDOFF_REPLY,
-  type TurnResult,
-  TurnTimeoutError,
-} from '../engine';
-import { formatXof } from '../engine/filter';
+import { type AgentEngine, handoffReply, type TurnResult, TurnTimeoutError } from '../engine';
+import { formatAmount } from '../engine/money';
+import { type Lang, langOfLocale, pick, replyLang } from '../i18n';
 import {
   checkTurn,
   type EntitlementsCache,
@@ -54,6 +50,109 @@ export interface TurnOutcome {
 const NOTIFY_EVERY_MS = 10 * 60_000;
 const SUMMARY_EVERY_TURNS = 6;
 
+/** Fixed texts, in the language of the person they go to (the vendor's locale, the customer's own words). */
+const TEXT = {
+  newMessage: {
+    en: 'New customer message',
+    fr: 'Nouveau message client',
+    es: 'Nuevo mensaje de un cliente',
+    pt: 'Nova mensagem de cliente',
+  },
+  voiceNote: { en: 'Voice note', fr: 'Message vocal', es: 'Nota de voz', pt: 'Nota de voz' },
+  quotaTitle: {
+    en: 'Reply quota reached',
+    fr: 'Quota de réponses atteint',
+    es: 'Cuota de respuestas alcanzada',
+    pt: 'Cota de respostas atingida',
+  },
+  quotaBody: {
+    en: 'The assistant no longer replies this month. Upgrade your plan or reply yourself.',
+    fr: 'L’assistant ne répond plus ce mois-ci. Passez à l’offre supérieure ou répondez vous-même.',
+    es: 'El asistente ya no responde este mes. Cambie a un plan superior o responda usted mismo.',
+    pt: 'O assistente não responde mais este mês. Mude para um plano superior ou responda você mesmo.',
+  },
+  usageTitle: {
+    en: '80 % of this month’s replies used',
+    fr: '80 % des réponses du mois utilisées',
+    es: '80 % de las respuestas del mes utilizadas',
+    pt: '80 % das respostas do mês utilizadas',
+  },
+  handoffTitle: {
+    en: 'A customer is waiting for your reply',
+    fr: 'Un client attend votre réponse',
+    es: 'Un cliente espera su respuesta',
+    pt: 'Um cliente aguarda a sua resposta',
+  },
+  profileDown: {
+    en: 'Shop profile unavailable.',
+    fr: 'Profil boutique indisponible.',
+    es: 'Perfil de la tienda no disponible.',
+    pt: 'Perfil da loja indisponível.',
+  },
+  tooManyMessages: {
+    en: 'More than 30 messages in one hour.',
+    fr: 'Plus de 30 messages en une heure.',
+    es: 'Más de 30 mensajes en una hora.',
+    pt: 'Mais de 30 mensagens em uma hora.',
+  },
+  nothingToUndo: {
+    en: 'There is nothing to undo.',
+    fr: 'Il n’y a rien à annuler.',
+    es: 'No hay nada que deshacer.',
+    pt: 'Não há nada para desfazer.',
+  },
+  undoExpired: {
+    en: 'The 5-minute window to undo has passed. Tell me the value to put back.',
+    fr: 'Le délai de 5 minutes pour annuler est passé. Dites-moi la valeur à remettre.',
+    es: 'Ya pasó el plazo de 5 minutos para deshacer. Dígame el valor que debo restaurar.',
+    pt: 'O prazo de 5 minutos para desfazer passou. Diga-me o valor a restaurar.',
+  },
+  undoFailed: {
+    en: 'I could not undo it. Try again, or tell me the value to put back.',
+    fr: 'Je n’ai pas pu annuler. Réessayez, ou dites-moi la valeur à remettre.',
+    es: 'No pude deshacerlo. Inténtelo de nuevo o dígame el valor que debo restaurar.',
+    pt: 'Não consegui desfazer. Tente de novo ou diga-me o valor a restaurar.',
+  },
+  writeInstead: {
+    en: 'Please write your message instead.',
+    fr: 'Écrivez-moi votre message, s’il vous plaît.',
+    es: 'Por favor, escríbame su mensaje.',
+    pt: 'Por favor, escreva a sua mensagem.',
+  },
+  voiceUnclear: {
+    en: 'I did not catch the voice note well. Could you write it?',
+    fr: 'Je n’ai pas bien compris le vocal, pouvez-vous l’écrire ?',
+    es: 'No entendí bien la nota de voz, ¿puede escribirla?',
+    pt: 'Não entendi bem a nota de voz, pode escrevê-la?',
+  },
+  vendorFailed: {
+    en: 'I could not process your request. Try again in a moment.',
+    fr: 'Je n’ai pas pu traiter votre demande. Réessayez dans un instant.',
+    es: 'No pude procesar su solicitud. Inténtelo de nuevo en un momento.',
+    pt: 'Não consegui processar o seu pedido. Tente novamente daqui a pouco.',
+  },
+  timeout: {
+    en: 'The assistant took too long to answer.',
+    fr: 'L’assistant a mis trop de temps à répondre.',
+    es: 'El asistente tardó demasiado en responder.',
+    pt: 'O assistente demorou demais a responder.',
+  },
+  techError: {
+    en: 'Technical error in the assistant.',
+    fr: 'Erreur technique de l’assistant.',
+    es: 'Error técnico del asistente.',
+    pt: 'Erro técnico do assistente.',
+  },
+  unavailable: {
+    en: 'Assistant unavailable',
+    fr: 'Assistant indisponible',
+    es: 'Asistente no disponible',
+    pt: 'Assistente indisponível',
+  },
+};
+const textOf = (lang: Lang, key: keyof typeof TEXT) => pick(lang, TEXT[key]);
+/** What the customer wrote in this batch, to pick the language of the fixed reply. */
+const wrote = (msgs: StoredMessage[]) => msgs.map((m) => m.text ?? '').join(' ');
 export class TurnService {
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
@@ -152,10 +251,11 @@ export class TurnService {
       (conv.mode !== 'bot' || (await this.isVendorPaused(conv.vendorId)))
     ) {
       // The vendor is answering: the message is only stored, and the vendor is alerted (section 7.2).
+      const vendorLang = await this.vendorLang(conv.vendorId);
       await this.notify(conv, {
         type: 'conversation.new',
-        title: 'Nouveau message client',
-        body: pending.at(-1)?.text?.slice(0, 120) ?? 'Message vocal',
+        title: textOf(vendorLang, 'newMessage'),
+        body: pending.at(-1)?.text?.slice(0, 120) ?? textOf(vendorLang, 'voiceNote'),
       });
       return null;
     }
@@ -167,34 +267,46 @@ export class TurnService {
       this.d.log.error({ err, vendorId: conv.vendorId }, 'agent profile unavailable');
       return this.fixedHandoff(conv, pending, 'Assistant', {
         reason: 'other',
-        summary: 'Profil boutique indisponible.',
+        summary: textOf('en', 'profileDown'),
       });
     }
     const label = assistantLabel(profile.display_name, profile.locale);
+    const vendorLang = langOfLocale(profile.locale);
+    const customerLang = replyLang(wrote(pending), profile.locale);
 
     if (conv.role === 'customer') {
       if (!this.d.turnLimiter.take(conv.id).allowed) {
-        return this.fixedHandoff(conv, pending, label, {
-          reason: 'other',
-          summary: 'Plus de 30 messages en une heure.',
-        });
+        return this.fixedHandoff(
+          conv,
+          pending,
+          label,
+          { reason: 'other', summary: textOf(vendorLang, 'tooManyMessages') },
+          profile.locale,
+        );
       }
       const check = checkTurn(await this.d.entitlements.get(conv.vendorId));
       if (!check.ok) {
         if (check.reason === 'quota_exceeded') {
           await this.notify(conv, {
             type: 'usage.warning',
-            title: 'Quota de réponses atteint',
-            body: 'L’assistant ne répond plus ce mois-ci. Passez à l’offre supérieure ou répondez vous-même.',
+            title: textOf(vendorLang, 'quotaTitle'),
+            body: textOf(vendorLang, 'quotaBody'),
           });
         }
-        return this.fixedHandoff(conv, pending, label, {
-          reason: 'other',
-          summary: `Assistant indisponible (${check.reason}).`,
-        });
+        return this.fixedHandoff(
+          conv,
+          pending,
+          label,
+          { reason: 'other', summary: `${textOf(vendorLang, 'unavailable')} (${check.reason}).` },
+          profile.locale,
+        );
       }
       // Voice notes need a plan with the feature and a usable transcript.
-      const voice = await this.transcribe(pending, check.entitlements.features.voice_notes);
+      const voice = await this.transcribe(
+        pending,
+        check.entitlements.features.voice_notes,
+        customerLang,
+      );
       if (voice.ask) {
         const reply = await this.d.conversations.agentReply(
           conv,
@@ -211,9 +323,10 @@ export class TurnService {
       return this.runEngine(conv, profile, pending, label, voice.transcripts);
     }
 
-    // « Annuler » after a risky change is undone by code, never by the model (section 8.4).
+    // « Undo » after a risky change is undone by code, never by the model (section 8.4).
     const undoTap = pending.find((m) => m.quickReplyId?.startsWith('undo:'));
-    if (undoTap) return this.undo(conv, pending, label, undoTap.quickReplyId?.slice(5) ?? '');
+    if (undoTap)
+      return this.undo(conv, pending, label, undoTap.quickReplyId?.slice(5) ?? '', profile);
     return this.runEngine(conv, profile, pending, label, {});
   }
 
@@ -222,13 +335,15 @@ export class TurnService {
     pending: StoredMessage[],
     label: string,
     id: string,
+    profile: AgentProfile,
   ): Promise<TurnOutcome> {
     const u = conv.state.undo;
+    const lang = replyLang(wrote(pending), profile.locale);
     let text: string;
     if (!u || u.id !== id) {
-      text = 'Il n’y a rien à annuler.';
+      text = textOf(lang, 'nothingToUndo');
     } else if (new Date(u.expiresAt).getTime() < Date.now()) {
-      text = 'Le délai de 5 minutes pour annuler est passé. Dites-moi la valeur à remettre.';
+      text = textOf(lang, 'undoExpired');
     } else {
       try {
         if (u.kind === 'price') {
@@ -238,7 +353,13 @@ export class TurnService {
             { price: u.previous },
             { actor: `vendor:${conv.vendorId}` },
           );
-          text = `Annulé : ${u.title} revient à ${formatXof(u.previous.amount)}.`;
+          const price = formatAmount(u.previous, profile.locale);
+          text = pick(lang, {
+            en: `Undone: ${u.title} is back to ${price}.`,
+            fr: `Annulé : ${u.title} revient à ${price}.`,
+            es: `Deshecho: ${u.title} vuelve a ${price}.`,
+            pt: `Desfeito: ${u.title} volta a ${price}.`,
+          });
         } else {
           await this.d.core.adjustStock(
             conv.vendorId,
@@ -247,12 +368,17 @@ export class TurnService {
             `undo-${u.id}`,
             { actor: `vendor:${conv.vendorId}` },
           );
-          text = `Annulé : ${u.title} revient à ${u.previousOnHand} en stock.`;
+          text = pick(lang, {
+            en: `Undone: ${u.title} is back to ${u.previousOnHand} in stock.`,
+            fr: `Annulé : ${u.title} revient à ${u.previousOnHand} en stock.`,
+            es: `Deshecho: ${u.title} vuelve a ${u.previousOnHand} en stock.`,
+            pt: `Desfeito: ${u.title} volta a ${u.previousOnHand} em estoque.`,
+          });
         }
         await this.d.store.patchState(conv.id, {}, ['undo']);
       } catch (err) {
         this.d.log.warn({ err, conversationId: conv.id }, 'undo failed');
-        text = 'Je n’ai pas pu annuler. Réessayez, ou dites-moi la valeur à remettre.';
+        text = textOf(lang, 'undoFailed');
       }
     }
     const reply = await this.d.conversations.agentReply(
@@ -271,11 +397,12 @@ export class TurnService {
   private async transcribe(
     pending: StoredMessage[],
     allowed: boolean,
+    lang: Lang,
   ): Promise<{ transcripts: Record<string, string>; ask?: string }> {
     const transcripts: Record<string, string> = {};
     const audio = pending.filter((m) => m.kind === 'audio');
     if (audio.length === 0) return { transcripts };
-    if (!allowed) return { transcripts, ask: 'Écrivez-moi votre message, s’il vous plaît.' };
+    if (!allowed) return { transcripts, ask: textOf(lang, 'writeInstead') };
     let understood = 0;
     for (const m of audio) {
       const up = m.mediaKey ? this.d.uploads.get(m.mediaKey) : null;
@@ -288,8 +415,7 @@ export class TurnService {
       }
     }
     const hasText = pending.some((m) => m.kind !== 'audio' && m.text);
-    if (understood === 0 && !hasText)
-      return { transcripts, ask: 'Je n’ai pas bien compris le vocal, pouvez-vous l’écrire ?' };
+    if (understood === 0 && !hasText) return { transcripts, ask: textOf(lang, 'voiceUnclear') };
     return { transcripts };
   }
 
@@ -336,7 +462,7 @@ export class TurnService {
         const reply = await this.d.conversations.agentReply(
           conv,
           {
-            text: 'Je n’ai pas pu traiter votre demande. Réessayez dans un instant.',
+            text: textOf(langOfLocale(profile.locale), 'vendorFailed'),
             cards: [],
             quickReplies: [],
           },
@@ -349,12 +475,16 @@ export class TurnService {
         );
         return { reply };
       }
-      return this.fixedHandoff(conv, pending, label, {
-        reason: 'other',
-        summary: timeout
-          ? 'L’assistant a mis trop de temps à répondre.'
-          : 'Erreur technique de l’assistant.',
-      });
+      return this.fixedHandoff(
+        conv,
+        pending,
+        label,
+        {
+          reason: 'other',
+          summary: textOf(langOfLocale(profile.locale), timeout ? 'timeout' : 'techError'),
+        },
+        profile.locale,
+      );
     }
     this.d.conversations.typing(conv.id, false);
 
@@ -368,7 +498,8 @@ export class TurnService {
       'processed',
     );
 
-    if (result.handoff && conv.role === 'customer') await this.handoff(conv, result.handoff);
+    if (result.handoff && conv.role === 'customer')
+      await this.handoff(conv, result.handoff, profile.locale);
 
     if (conv.role === 'customer') {
       const usage = await this.d.usage.report(conv.vendorId, {
@@ -379,8 +510,13 @@ export class TurnService {
       if (usage?.warning && !usage.exceeded && usage.used === Math.ceil(usage.limit * 0.8)) {
         await this.notify(conv, {
           type: 'usage.warning',
-          title: '80 % des réponses du mois utilisées',
-          body: `${usage.used} sur ${usage.limit} réponses de l’assistant.`,
+          title: textOf(langOfLocale(profile.locale), 'usageTitle'),
+          body: pick(langOfLocale(profile.locale), {
+            en: `${usage.used} of ${usage.limit} assistant replies.`,
+            fr: `${usage.used} sur ${usage.limit} réponses de l’assistant.`,
+            es: `${usage.used} de ${usage.limit} respuestas del asistente.`,
+            pt: `${usage.used} de ${usage.limit} respostas do assistente.`,
+          }),
         });
       }
     }
@@ -401,18 +537,26 @@ export class TurnService {
     pending: StoredMessage[],
     label: string,
     handoff: HandoffRequest,
+    shopLocale?: string,
   ): Promise<TurnOutcome> {
-    const fixed: AgentReply = { text: FIXED_HANDOFF_REPLY, cards: [], quickReplies: [] };
+    const lang = replyLang(wrote(pending), shopLocale);
+    const fixed: AgentReply = { text: handoffReply(lang), cards: [], quickReplies: [] };
     const reply = await this.d.conversations.agentReply(conv, fixed, label, pending.at(-1)?.id);
     await this.d.store.setMessageStatus(
       pending.map((m) => m.id),
       'processed',
     );
-    if (conv.role === 'customer') await this.handoff(conv, handoff);
+    if (conv.role === 'customer') await this.handoff(conv, handoff, shopLocale);
     return { reply };
   }
 
-  private async handoff(conv: Conversation, h: HandoffRequest) {
+  /** The language of the vendor's notifications: their shop locale, English when the profile is down. */
+  private async vendorLang(vendorId: string): Promise<Lang> {
+    const profile = await this.d.profiles.get(vendorId).catch(() => null);
+    return langOfLocale(profile?.locale);
+  }
+
+  private async handoff(conv: Conversation, h: HandoffRequest, shopLocale?: string) {
     await this.d.conversations.setMode(
       conv,
       'human',
@@ -423,7 +567,7 @@ export class TurnService {
       conv,
       {
         type: 'conversation.handoff',
-        title: 'Un client attend votre réponse',
+        title: textOf(langOfLocale(shopLocale), 'handoffTitle'),
         body: h.summary.slice(0, 200),
       },
       true,

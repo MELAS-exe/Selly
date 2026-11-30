@@ -3,27 +3,36 @@ import { describe, expect, it } from 'vitest';
 import { signEvent, verifyEventSignature } from '../chat/auth';
 import { uuidv7 } from '../ids';
 import { toLlmMessages } from '.';
-import { extractQuickReplies, filterReply, formatXof, unbackedAmounts } from './filter';
+import { extractQuickReplies, filterReply, unbackedAmounts } from './filter';
+import { formatAmount, mentionsIn, parseMinor, totalsIn, withDisplay } from './money';
 
 const opts = {
   appBaseUrl: 'https://app.selly.example',
-  whatsappLink: 'https://wa.me/221770000000',
+  contactPhone: '+14155550100',
 };
 
 describe('output filter', () => {
-  it('keeps our links and the vendor contact, drops other links and phone numbers', () => {
+  it('keeps our links and the vendor contact phone, drops other links and phone numbers', () => {
     const out = filterReply(
-      'Voir https://app.selly.example/s/awa/p/robe ou https://evil.example/x. Appelez le 77 123 45 67 ou https://wa.me/221770000000',
+      'See https://app.selly.example/s/awa/p/dress or https://evil.example/x. Call +1 415 555 0100, or 77 123 45 67, or https://wa.me/221770000000',
       opts,
     );
-    expect(out).toContain('https://app.selly.example/s/awa/p/robe');
-    expect(out).toContain('https://wa.me/221770000000');
+    expect(out).toContain('https://app.selly.example/s/awa/p/dress');
+    expect(out).toContain('+1 415 555 0100');
     expect(out).not.toContain('evil.example');
     expect(out).not.toContain('77 123 45 67');
+    expect(out).not.toContain('wa.me');
   });
 
-  it('keeps amounts such as 15 000 FCFA', () => {
-    expect(filterReply('Elle coûte 15 000 FCFA.', opts)).toBe('Elle coûte 15 000 FCFA.');
+  it('drops every phone number when the shop has no contact phone', () => {
+    expect(filterReply('Call +1 415 555 0100 now', { ...opts, contactPhone: null })).toBe(
+      'Call now',
+    );
+  });
+
+  it('keeps amounts such as $150.00 and 1 500,00 €', () => {
+    expect(filterReply('It costs $150.00.', opts)).toBe('It costs $150.00.');
+    expect(filterReply('Elle coûte 1 500,00 €.', opts)).toBe('Elle coûte 1 500,00 €.');
   });
 
   it('caps the length', () => {
@@ -33,37 +42,82 @@ describe('output filter', () => {
   it('takes « Boutons » out of the sentence it ends, as gpt-oss writes it', () => {
     // Real replies from groq:openai/gpt-oss-120b (evaluation of 17 November).
     const r = extractQuickReplies(
-      'Nous avons des baskets blanches en taille 41, à 20 000 FCFA.\n\nSouhaitez‑vous une livraison ou un retrait en boutique ? Boutons: Livraison | Retrait',
+      'Nous avons des baskets blanches en taille 41, à 200,00 $.\n\nSouhaitez‑vous une livraison ou un retrait en boutique ? Boutons: Livraison | Retrait',
     );
     expect(r.text).toBe(
-      'Nous avons des baskets blanches en taille 41, à 20 000 FCFA.\n\nSouhaitez‑vous une livraison ou un retrait en boutique ?',
+      'Nous avons des baskets blanches en taille 41, à 200,00 $.\n\nSouhaitez‑vous une livraison ou un retrait en boutique ?',
     );
     expect(r.quickReplies.map((q) => q.label)).toEqual(['Livraison', 'Retrait']);
   });
 
   it('accepts bold, quotes and a marker that is not on the last line, and never leaves it in the text', () => {
-    const r = extractQuickReplies(
-      'Je vous la réserve ?\n**Boutons :** « Oui » | « Non ».\nMerci !',
-    );
-    expect(r.text).toBe('Je vous la réserve ?\n\nMerci !');
-    expect(r.quickReplies.map((q) => q.label)).toEqual(['Oui', 'Non']);
-    expect(extractQuickReplies('Bonjour, que cherchez-vous ?')).toEqual({
-      text: 'Bonjour, que cherchez-vous ?',
+    const r = extractQuickReplies('Shall I reserve it?\n**Buttons:** « Yes » | « No ».\nThanks!');
+    expect(r.text).toBe('Shall I reserve it?\n\nThanks!');
+    expect(r.quickReplies.map((q) => q.label)).toEqual(['Yes', 'No']);
+    expect(extractQuickReplies('Hello, what are you looking for?')).toEqual({
+      text: 'Hello, what are you looking for?',
       quickReplies: [],
     });
   });
 
-  it('turns a trailing Boutons line into at most 4 quick replies', () => {
+  it('reads the marker in French, Spanish and Portuguese too', () => {
+    expect(extractQuickReplies('Hola\nBotones: Pedir | Otros').quickReplies).toHaveLength(2);
+    expect(extractQuickReplies('Olá\nBotões: Pedir | Outros').quickReplies).toHaveLength(2);
+    expect(extractQuickReplies('Bonjour\nBoutons : Oui | Non').quickReplies).toHaveLength(2);
+  });
+
+  it('turns a trailing Buttons line into at most 4 quick replies', () => {
     const r = extractQuickReplies(
-      'Je la réserve ?\nBoutons: Commander | Autres tailles | Livraison | Prix | Trop',
+      'Shall I reserve it?\nButtons: Order | Other sizes | Delivery | Price | Too many',
     );
-    expect(r.text).toBe('Je la réserve ?');
+    expect(r.text).toBe('Shall I reserve it?');
     expect(r.quickReplies).toEqual([
-      { id: 'commander', label: 'Commander' },
-      { id: 'autres_tailles', label: 'Autres tailles' },
-      { id: 'livraison', label: 'Livraison' },
-      { id: 'prix', label: 'Prix' },
+      { id: 'order', label: 'Order' },
+      { id: 'other_sizes', label: 'Other sizes' },
+      { id: 'delivery', label: 'Delivery' },
+      { id: 'price', label: 'Price' },
     ]);
+  });
+});
+
+describe('money in text', () => {
+  it('formats with the shop locale and reads the same amounts back', () => {
+    expect(formatAmount({ amount: 15000, currency: 'USD' })).toBe('$150.00');
+    expect(formatAmount({ amount: 1250, currency: 'EUR' }, 'fr-FR').replace(/\s/g, ' ')).toBe(
+      '12,50 €',
+    );
+    expect(formatAmount({ amount: 1500, currency: 'JPY' })).toBe('¥1,500');
+    expect(mentionsIn('Total $150.00 or 12,50 € or 1 500 JPY', 'USD')).toEqual([
+      { amount: 15000 },
+      { amount: 1250 },
+      { amount: 1500, currency: 'JPY' },
+    ]);
+  });
+
+  it('parses decimals and thousands separators without floats', () => {
+    expect(parseMinor('1,234.50', 2)).toBe(123450);
+    expect(parseMinor('1.234,50', 2)).toBe(123450);
+    expect(parseMinor('12,5', 2)).toBe(1250);
+    expect(parseMinor('1 500', 2)).toBe(150000);
+    expect(parseMinor('1,500', 0)).toBe(1500);
+    expect(parseMinor('abc', 2)).toBeNull();
+  });
+
+  it('does not take a size or a quantity for a price', () => {
+    expect(mentionsIn('Size 40 $150.00, 2 pairs, order A7K2', 'USD')).toEqual([{ amount: 15000 }]);
+  });
+
+  it('reads the amount a reply calls its total', () => {
+    expect(totalsIn('Your total is $200.00 with delivery.', 'USD')).toEqual([20000]);
+    expect(totalsIn('Total: $160.00 (subtotal $150.00).', 'USD')).toEqual([16000]);
+    expect(totalsIn('The dress costs $150.00.', 'USD')).toEqual([]);
+    expect(totalsIn('Le total est de 20,00 €.', 'EUR')).toEqual([2000]);
+  });
+
+  it('adds a display next to every amount of a tool result', () => {
+    expect(
+      withDisplay({ total: { amount: 15000, currency: 'USD' }, available: 3 }, 'en-US'),
+    ).toEqual({ total: { amount: 15000, currency: 'USD', display: '$150.00' }, available: 3 });
   });
 });
 
@@ -72,13 +126,10 @@ describe('P5: every price in a reply appears in the turn’s tool results', () =
     fc.assert(
       fc.property(fc.integer({ min: 100, max: 10_000_000 }), (amount) => {
         const allowed = new Set([amount]);
-        const spellings = [
-          formatXof(amount),
-          `${amount} FCFA`,
-          `${amount.toLocaleString('fr-FR')} F CFA`,
-          `${amount} sats`,
-        ];
-        return spellings.every((t) => unbackedAmounts(`Total : ${t}.`, allowed).length === 0);
+        const major = formatAmount({ amount, currency: 'USD' });
+        const plain = `${Math.floor(amount / 100)}.${String(amount % 100).padStart(2, '0')}`;
+        const spellings = [major, `${plain} USD`, `USD ${plain}`, `$${plain}`];
+        return spellings.every((t) => unbackedAmounts(`Total: ${t}.`, allowed, 'USD').length === 0);
       }),
     );
   });
@@ -89,12 +140,16 @@ describe('P5: every price in a reply appears in the turn’s tool results', () =
         fc.integer({ min: 100, max: 10_000_000 }),
         fc.integer({ min: 1, max: 1000 }),
         (amount, delta) => {
-          return (
-            unbackedAmounts(`Total : ${formatXof(amount + delta)}.`, new Set([amount])).length === 1
-          );
+          const wrong = formatAmount({ amount: amount + delta, currency: 'USD' });
+          return unbackedAmounts(`Total: ${wrong}.`, new Set([amount]), 'USD').length === 1;
         },
       ),
     );
+  });
+
+  it('reads zero-decimal currencies as whole units', () => {
+    expect(unbackedAmounts('It costs ¥1,500.', new Set([1500]), 'JPY')).toEqual([]);
+    expect(unbackedAmounts('It costs ¥1,500.', new Set([150000]), 'JPY')).toEqual([1500]);
   });
 });
 
@@ -134,17 +189,17 @@ describe('ids and history', () => {
     };
     const msgs = toLlmMessages(
       [
-        { ...base, id: '1', direction: 'out', author: 'agent', kind: 'text', text: 'Bonjour !' },
-        { ...base, id: '2', direction: 'in', author: 'customer', kind: 'text', text: 'Salam' },
-        { ...base, id: '3', direction: 'in', author: 'customer', kind: 'text', text: 'robe bi' },
-        { ...base, id: '4', direction: 'out', author: 'vendor', kind: 'text', text: 'Je suis là' },
+        { ...base, id: '1', direction: 'out', author: 'agent', kind: 'text', text: 'Hello!' },
+        { ...base, id: '2', direction: 'in', author: 'customer', kind: 'text', text: 'Hi' },
+        { ...base, id: '3', direction: 'in', author: 'customer', kind: 'text', text: 'the dress' },
+        { ...base, id: '4', direction: 'out', author: 'vendor', kind: 'text', text: 'I am here' },
         {
           ...base,
           id: '5',
           direction: 'out',
           author: 'system',
           kind: 'system',
-          text: 'Paiement reçu.',
+          text: 'Payment received.',
         },
       ],
       {},
@@ -162,17 +217,15 @@ describe('order numbers the model made up', () => {
     expect(
       unbackedOrderNumbers('Votre commande a été enregistrée.  Numéro de commande: A7K2', known),
     ).toEqual(['A7K2']);
-    expect(unbackedOrderNumbers('Commande #ZZ99 confirmée', known)).toEqual(['ZZ99']);
-    expect(unbackedOrderNumbers('Commande HBA2 confirmée ! Total : 18 000 FCFA', known)).toEqual(
-      [],
-    );
+    expect(unbackedOrderNumbers('Order #ZZ99 confirmed', known)).toEqual(['ZZ99']);
+    expect(unbackedOrderNumbers('Order HBA2 confirmed! Total: $180.00', known)).toEqual([]);
     expect(
       unbackedOrderNumbers('Je prépare la commande pour vous, voulez-vous la livraison ?', known),
     ).toEqual([]);
   });
 });
 
-describe('handoffs announced in text, and English customers', () => {
+describe('handoffs announced in text, and the language of a message', () => {
   it('recognises a reply that says the vendor takes over', async () => {
     const { announcesHandoff } = await import('.');
     // Real replies of ollama:qwen2.5:7b (handoff-01, handoff-02), sent without the handoff tool.
@@ -183,17 +236,22 @@ describe('handoffs announced in text, and English customers', () => {
       true,
     );
     expect(announcesHandoff("Sure, I'll connect you with the owner.")).toBe(true);
+    expect(announcesHandoff('Claro, le paso con el vendedor.')).toBe(true);
+    expect(announcesHandoff('Vou passar para o vendedor agora.')).toBe(true);
     expect(
       announcesHandoff('Le vendeur peut me remplacer à tout moment. Que cherchez-vous ?'),
     ).toBe(false);
-    expect(announcesHandoff('Oui, la robe est à 15 000 FCFA.')).toBe(false);
+    expect(announcesHandoff('Yes, the dress is $150.00.')).toBe(false);
   });
 
-  it('tells English from French', async () => {
-    const { looksEnglish } = await import('.');
-    expect(looksEnglish('Do you have the black dress in size 42?')).toBe(true);
-    expect(looksEnglish('How much is delivery to Thiès?')).toBe(true);
-    expect(looksEnglish('Vous avez la robe noire en 42 ?')).toBe(false);
-    expect(looksEnglish('Robe bu ñuul bi, am nga ko ci 42 ?')).toBe(false);
+  it('tells English, French, Spanish and Portuguese apart', async () => {
+    const { detectLang } = await import('../i18n');
+    expect(detectLang('Do you have the black dress in size 42?')).toBe('en');
+    expect(detectLang('How much is delivery to the suburbs?')).toBe('en');
+    expect(detectLang('Vous avez la robe noire en 42 ?')).toBe('fr');
+    expect(detectLang('Bonjour, je voudrais commander')).toBe('fr');
+    expect(detectLang('Hola, ¿tienen el vestido negro en talla 42?')).toBe('es');
+    expect(detectLang('Olá, vocês têm o vestido preto no tamanho 42?')).toBe('pt');
+    expect(detectLang('42')).toBeUndefined();
   });
 });

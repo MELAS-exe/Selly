@@ -1,148 +1,101 @@
-SELLY: HOW TO TRY IT AND SIGN IN AS THE DEMO SHOP
-=================================================
+SELLY: NOTES FOR THE JUDGES (KIROWEEN)
+======================================
 
-Selly runs on your computer in about 15 minutes. You then sign in, the normal way (a Nostr key), as
-Maison Sokhna: a demo shop with its own logo and colours, 20 products, six weeks of paid orders and
-customer conversations. You can also create your own shop.
+WHAT SELLY IS
+-------------
+Chat-first storefronts with an AI sales agent, for small vendors anywhere. A vendor signs up with an
+email and a password, sets up a shop in a few minutes, and shares one link. Customers browse the shop
+on their phone and ask Selly, the shop's assistant, about products, sizes, stock and delivery. Selly
+builds the cart in the chat. Customers pay by card on Stripe Checkout, and the money goes to the
+vendor's own Stripe Connect Express account. The vendor runs orders, conversations, catalog, payouts
+and subscription from a dashboard.
+
+Stack: Next.js (apps/web), Fastify + PostgreSQL + Drizzle (apps/core), an LLM agent (apps/agent).
+Money is stored as integer minor units plus an ISO 4217 currency. The UI is English, with French.
 
 
-THE SHORT WAY: ONE COMMAND, WITH DOCKER ONLY
---------------------------------------------
-With Docker Desktop running, from the Selly folder:
-
-    docker compose up --build
-
-The first start takes about ten minutes (it builds the apps and makes the demo shop). Then:
-
-    http://localhost:3000/s/maison-sokhna       the shop, as a customer
-    docker compose exec demo pnpm testwallet pay   in a second terminal: pays the newest invoice
-
-Then go to step 6 below to sign in as the shop. "docker compose down -v" wipes everything and
-starts over. Steps 1 to 5 are the same thing without Docker for the apps, for working on the code.
+BUILT WITH KIRO
+---------------
+This project was rebuilt with Kiro, from an earlier crypto-payments version to Stripe, email/password sign-in
+and multi-currency.
+  - Specs:     .kiro/specs/stripe-email-auth   (requirements.md, design.md, tasks.md)
+  - Steering:  .kiro/steering                  (product rules applied to every change)
 
 
 WHAT YOU NEED
 -------------
-- Node.js 24 and pnpm 10        https://nodejs.org   then:  npm install -g pnpm@10
-- Docker Desktop (running)       https://www.docker.com/products/docker-desktop
-- Google Chrome (or Brave, Edge) with a Nostr signer extension, see step 6
+  - Node.js 24 or newer and pnpm 10      (npm install -g pnpm@10)
+  - Docker Desktop, running              (PostgreSQL and photo storage)
 
+Setup, the same for both ways below:
 
-1. GET THE CODE
----------------
-    git clone https://github.com/MELAS-exe/Selly.git
-    cd Selly
     pnpm install
-
-
-2. SETTINGS
------------
-Copy the example settings:
-
-    cp .env.example .env            (Windows PowerShell: copy .env.example .env)
-
-Open .env in a text editor and change these lines (add the ones that are missing). They turn on photo
-storage and the fake Lightning wallets used for the demo; nothing here touches real money:
-
-    MEDIA_STORE=s3
-    INVOICE_PROVIDER=nwc
-    NWC_ALLOW_INSECURE_RELAYS=true
-    SECRETS_KEK_V1=<paste the output of the command below>
-
-    node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-
-
-3. START EVERYTHING (three terminals, from the Selly folder)
--------------------------------------------------------
-Terminal 1, the database, photo storage and relay, then the apps:
-
-    pnpm infra:up
+    cp .env.example .env                (Windows PowerShell: copy .env.example .env)
+    docker compose up -d postgres storage storage-init
     pnpm dev
 
-    Wait until you see the web app ready on http://localhost:3000 (the first start takes a minute).
-
-Terminal 2, the fake Lightning wallets (keep it open):
-
-    pnpm dev:testwallet
+When the web app is ready, create a vendor account at http://localhost:3000/app/signup, or load the demo shop
+(see A below).
+(Set MEDIA_STORE=s3 in .env if you want to upload photos.)
 
 
-4. CREATE THE DEMO SHOP (terminal 3, once)
-------------------------------------------
-    pnpm --filter @selly/core exec tsx scripts/demo-shop.mts
+A. TRY IT WITHOUT STRIPE (PAYMENT_PROVIDER=fake, the default)
+-------------------------------------------------------------
+No Stripe account needed. Stripe is simulated in memory and every vendor counts as onboarded.
 
-It takes two or three minutes: it creates the shop, its products with photos, and pays 85 orders
-through the fake wallet. It ends with "done: http://localhost:3000/s/maison-sokhna".
+  1. Load the demo shop (command below), open http://localhost:3000/s/maple-and-co, add a product to the cart and order.
+  2. Choose to pay. The checkout URL is /dev/fake-checkout/<session>, the fake checkout page.
+  3. Pay the fake session. The order turns paid by itself, and the vendor is alerted.
 
+Fake checkout and core: core also serves the same fake checkout as an API, for development:
+    GET  http://localhost:4000/api/v1/dev/fake-checkout/<session>
+    POST http://localhost:4000/api/v1/dev/fake-checkout/<session>/pay
+(<session> is the id at the end of the checkout URL.)
 
-5. LOOK AT THE SHOP AS A CUSTOMER (no sign-in)
-----------------------------------------------
-    http://localhost:3000/s/maison-sokhna
+For a fuller demo shop with products and paid orders (core must be running):
 
-Add something to the cart and order: you get a Lightning payment page. To "pay" it with the fake
-wallet, run in terminal 3:
+    DEMO_EMAIL=you@example.com DEMO_PASSWORD=<choose one> pnpm --filter @selly/core exec tsx scripts/demo-shop.mts
 
-    pnpm testwallet pay
-
-The payment page turns to "Paiement reçu" by itself.
-
-
-6. SIGN IN AS THE SHOP (the normal way, with a Nostr key)
----------------------------------------------------------
-Selly has no passwords: a vendor signs in with a Nostr key. The demo shop's key:
-
-    Secret key (nsec):  nsec19sqnr30hewl5ha7c65rgf56wluf6tn770h7wc8lt49f2tjx0ey4spllaaq
-    Public key (npub):  npub1mu28sl69f56vj6wxnpt0dnxwmsjt95wyreex73cdhgz67vnuwv0qhuxhlh
-
-This key is public on purpose. It only opens the Maison Sokhna demo shop in YOUR local copy of
-Selly; never use it for anything else.
-
-  a. Install a Nostr signer extension in Chrome, for example nos2x:
-     https://chromewebstore.google.com/search/nos2x
-     (Alby, https://getalby.com, works too.)
-  b. Open the extension's options (right-click its icon, "Options") and paste the secret key
-     (nsec1...) above as the private key. Save.
-  c. Go to http://localhost:3000/app/login and choose "Nostr browser extension".
-     Approve the signature request from the extension.
-  d. You are in the Maison Sokhna dashboard.
-
-Worth a look in the dashboard:
-  - Accueil: orders to ship, 30-day sales, discussions waiting, stock to watch
-  - Commandes: mark a paid order as shipped
-  - Discussions: two customers wait for an answer; reply, show products, or propose a cart
-  - Catalogue: products, stock per size, add a product
-  - Réglages: logo, colours, banner and texts, with a live preview of the shop
+Then sign in at http://localhost:3000/app/login with that email and password. The shop is
+http://localhost:3000/s/maple-and-co.
 
 
-OR: CREATE YOUR OWN SHOP
-------------------------
-Without any extension: http://localhost:3000/app/login, then "Create a new key". Choose a
-passphrase, save the backup key it shows, name your shop, and link the fake wallet: copy the
-"Demo shop wallet" or "Vendor wallet" link printed by terminal 2 into the Portefeuille page.
-(With Docker, the links are printed by: docker compose logs demo)
-(A wallet already used for one shop's free trial cannot start another: if it says so, use the
-other link.)
+B. TRY IT WITH STRIPE TEST KEYS
+-------------------------------
+  1. In the Stripe dashboard (test mode), turn on Connect and copy your test keys.
+  2. In .env:
+         PAYMENT_PROVIDER=stripe
+         STRIPE_SECRET_KEY=sk_test_...
+         STRIPE_PUBLISHABLE_KEY=pk_test_...
+  3. Forward webhooks, and copy the whsec_... secret it prints into STRIPE_WEBHOOK_SECRET in .env:
+         stripe listen --forward-to localhost:4000/api/v1/webhooks/stripe
+  4. Restart core (pnpm dev). Sign up as a vendor, open "Payouts" in the dashboard and complete the
+     Connect Express onboarding in test mode (Stripe's test data is accepted).
+  5. Open your shop, order, and pay on Stripe Checkout with:
+         card 4242 4242 4242 4242, any future expiry, any CVC
+  6. The order turns paid when the webhook arrives (a reconciler also checks open sessions).
 
 
 THE SALES ASSISTANT
 -------------------
-The chat in every shop ("Demander à Selly") runs without any AI key, with simple scripted answers.
-For real answers from Selly, add these lines to .env, then restart terminal 1:
+Without any AI key, the chat uses a simple rule-based assistant (LLM_PRIMARY=demo). For real answers,
+set LLM_PRIMARY and its key in .env, for example:
+    LLM_PRIMARY=claude-opus-5-5     ANTHROPIC_API_KEY=<your key>
+or a Groq model:
+    LLM_PRIMARY=groq:openai/gpt-oss-120b   GROQ_API_KEY=<your key>   AGENT_TURN_DEADLINE_MS=150000
+Then restart pnpm dev.
 
-    LLM_PRIMARY=groq:openai/gpt-oss-120b
-    GROQ_API_KEY=<the Groq key sent to you with this file>
-    AGENT_TURN_DEADLINE_MS=150000
 
-(Groq's free tier is slow at times: an answer can take up to a minute. With a Claude key instead:
-LLM_PRIMARY=claude-opus-5-5 and ANTHROPIC_API_KEY=<the key>.)
+NOT BUILT (SECTION 8 OF THE DESIGN)
+-----------------------------------
+Refunds, Stripe Tax, multi-currency carts, email verification of new accounts. No WhatsApp or
+Instagram channel yet.
 
 
 IF SOMETHING GOES WRONG
 -----------------------
-- "The shop maison-sokhna exists already": it is already created, go to step 5. If step 4 stopped
-  halfway, the shop is incomplete: start over from an empty database instead (below).
-- "The fake wallets are not running": start terminal 2 (pnpm dev:testwallet), then step 4 again.
-- Shop photos missing: check MEDIA_STORE=s3 in .env, then restart terminal 1.
-- Port already in use: stop other apps on ports 3000, 4000, 4100, 5432, 7777, 7788, 9000.
-- To start over from an empty database: stop terminal 1 (Ctrl+C), run docker compose down -v, then
-  step 3 (terminal 1) and step 4 again.
-- Everything else: README.md and CONTRIBUTING.md.
+  - Port already in use: stop other apps on ports 3000, 4000, 4100, 5432 and 9000.
+  - Core stops at start with "PAYMENT_PROVIDER=stripe needs ...": set STRIPE_SECRET_KEY and
+    STRIPE_WEBHOOK_SECRET, or go back to PAYMENT_PROVIDER=fake.
+  - Start over from an empty database: docker compose down -v, then the setup again.
+  - More: README.md, CONTRIBUTING.md and HANDOVER.md.

@@ -4,20 +4,20 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { durationToken, prefersReducedMotion } from './tokens';
 
 /**
- * PaymentSuccess: the "payment received" sequence, around the QR code.
+ * PaymentSuccess: the "payment received" sequence, around a waiting indicator.
  *
- * While `paid` is false it simply shows its child (the QR). When `paid` turns true:
- * a lightning bolt sweeps across the QR (clip-path), the QR shrinks away and becomes a large
+ * While `paid` is false it simply shows its child. When `paid` turns true:
+ * a flash sweeps across the child (clip-path), the child shrinks away and becomes a large
  * green check (leaf) that draws itself, then a short burst of confetti (canvas, loaded with a
  * dynamic import at that moment). About 600 ms, plus the confetti falling.
  *
  * The message ("Paiement reçu…") is shown at once, in a role="status" region: the words never
- * wait for the animation. Once paid, the QR is hidden from assistive technology (it no longer
+ * wait for the animation. Once paid, the child is hidden from assistive technology (it no longer
  * matters), which is a state change, not something the animation does.
  *
  * Usage:
  *   <PaymentSuccess paid={status === 'paid'} message={`Paiement reçu. Commande ${ref} confirmée.`}>
- *     <div dangerouslySetInnerHTML={{ __html: invoice.qr_svg }} />
+ *     <span className="block size-40" />
  *   </PaymentSuccess>
  */
 export function PaymentSuccess({

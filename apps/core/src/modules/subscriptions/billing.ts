@@ -1,16 +1,15 @@
-// Paying for Selly (architecture.md section 3.7): the free trial, subscription invoices on the platform wallet,
-// the period rules applied when an invoice settles, and the status job (grace, suspension, reminders).
+// Paying for Selly (architecture.md section 3.7): the free trial, subscription payments on Stripe Checkout (platform
+// account), the period rules applied when a payment settles, and the status job (grace, suspension, reminders).
 //
 // A subscription row holds the plan in force, the paid period, and at most one plan booked to start later
 // (next_plan_id at next_plan_at): the plan bought during the trial, or a lower plan bought in the last 7 days.
 // While a plan is booked, only that plan can be bought again; other changes wait until it starts.
 import { core } from '@selly/db';
 import { and, desc, eq, gt, inArray, isNotNull, lt, or } from '@selly/db/orm';
-import { satToXofIndicative } from '@selly/money';
-import QRCode from 'qrcode';
+import { uuidv7 } from 'uuidv7';
 import type { Context, Database } from '../../context';
 import { AppError } from '../../errors';
-import { decodeCursor, encodeCursor, iso, sha256Hex } from '../../util';
+import { decodeCursor, encodeCursor, iso, money } from '../../util';
 import { isUuid, vendorSettings } from '../catalog/store';
 import { notifyVendor } from '../events/notifications';
 import { audit, publishEvent } from '../events/outbox';
@@ -26,20 +25,27 @@ import {
   usageThisMonth,
 } from './service';
 
-const { subscriptions, subscriptionInvoices: si, plans, trialClaims, vendorKeys, vendors } = core;
+const {
+  subscriptions,
+  subscriptionPayments: sp,
+  plans,
+  trialClaims,
+  vendorAccounts,
+  vendors,
+} = core;
 type PlanRow = typeof plans.$inferSelect;
 type SubRow = typeof subscriptions.$inferSelect;
-type InvoiceRow = typeof si.$inferSelect;
+type PaymentRow = typeof sp.$inferSelect;
 
 export const TRIAL_DAYS = 14;
 export const TRIAL_PLAN = 'pro';
-/** An hour, because a vendor may have to buy sats first (architecture.md section 3.9). */
-export const INVOICE_EXPIRY_SECONDS = 60 * 60;
+/** How long a subscription Checkout Session stays payable. Stripe's minimum is 30 minutes. */
+export const CHECKOUT_EXPIRY_MS = 60 * 60_000;
 export const DOWNGRADE_WINDOW_DAYS = 7;
 const REMINDER_DAYS = [1, 3, 7];
 const DAY_MS = 86_400_000;
-/** A platform wallet that cannot be asked keeps its invoices open this long past their expiry. */
-const UNREACHABLE_WALLET_GRACE_MS = 30 * 60_000;
+/** A payment whose session cannot be looked up stays open this long past its expiry. */
+const UNREACHABLE_PROVIDER_GRACE_MS = 30 * 60_000;
 
 const RANK: Record<string, number> = { starter: 1, pro: 2, business: 3 };
 const rank = (planId: string) => RANK[planId] ?? 0;
@@ -59,29 +65,21 @@ const maxDate = (a: Date, b: Date) => (a > b ? a : b);
 
 // ---------------------------------------------------------------------------------------------- views
 
-type Rate = Awaited<ReturnType<Context['rates']['current']>> | null;
-
-export function planView(p: PlanRow, rate: Rate) {
-  const xof = (sat: number) =>
-    rate ? Number(satToXofIndicative(BigInt(sat), BigInt(rate.xofPerBtcCents))) : null;
+export function planView(p: PlanRow) {
   return {
     id: p.id,
     name: p.name,
-    monthly_price_sat: p.monthlyPriceSat,
+    monthly_price: money(p.monthlyPrice, p.currency),
     periods: Object.entries(p.periodPrices)
       .map(([months, price]) => ({
         months: Number(months),
-        price_sat: price,
-        discount_pct: Math.round((1 - price / (p.monthlyPriceSat * Number(months))) * 100),
-        indicative_xof: xof(price),
+        price: money(price, p.currency),
+        discount_pct: Math.round((1 - price / (p.monthlyPrice * Number(months))) * 100),
       }))
       .sort((a, b) => a.months - b.months),
     limits: p.limits,
   };
 }
-
-/** The pricing page must load even when no rate is available: FCFA amounts are then left out. */
-export const currentRate = (ctx: Context): Promise<Rate> => ctx.rates.current().catch(() => null);
 
 async function findPlan(db: Database, id: string): Promise<PlanRow> {
   const [p] = await db
@@ -114,18 +112,25 @@ function actionsFor(sub: EffectiveSubscription | null, trialAvailable: boolean, 
   return out;
 }
 
+/** One trial per account email, whatever shop it opens. */
+const trialClaimKey = (email: string) => `email:${email.toLowerCase()}`;
+
+async function accountEmailOf(db: Database, vendorId: string): Promise<string | null> {
+  const [a] = await db
+    .select({ email: vendorAccounts.email })
+    .from(vendorAccounts)
+    .where(eq(vendorAccounts.vendorId, vendorId));
+  return a?.email ?? null;
+}
+
 async function trialAvailable(ctx: Context, vendorId: string): Promise<boolean> {
-  const keys = await ctx.db
-    .select({ pubkey: vendorKeys.pubkey })
-    .from(vendorKeys)
-    .where(eq(vendorKeys.vendorId, vendorId));
-  const claimKeys = keys.map((k) => `key:${k.pubkey}`);
+  const email = await accountEmailOf(ctx.db, vendorId);
   const claims = await ctx.db
     .select({ key: trialClaims.claimKey })
     .from(trialClaims)
     .where(
-      claimKeys.length > 0
-        ? or(eq(trialClaims.vendorId, vendorId), inArray(trialClaims.claimKey, claimKeys))
+      email
+        ? or(eq(trialClaims.vendorId, vendorId), eq(trialClaims.claimKey, trialClaimKey(email)))
         : eq(trialClaims.vendorId, vendorId),
     )
     .limit(1);
@@ -135,10 +140,9 @@ async function trialAvailable(ctx: Context, vendorId: string): Promise<boolean> 
 export async function subscriptionView(ctx: Context, vendorId: string) {
   const now = ctx.now();
   const sub = await currentSubscription(ctx, vendorId);
-  const [usage, products, rate, plan, canTrial] = await Promise.all([
+  const [usage, products, plan, canTrial] = await Promise.all([
     usageThisMonth(ctx.db, vendorId, now),
     productCount(ctx.db, vendorId),
-    currentRate(ctx),
     sub ? findPlan(ctx.db, sub.planId).catch(() => null) : null,
     sub ? false : trialAvailable(ctx, vendorId),
   ]);
@@ -162,7 +166,7 @@ export async function subscriptionView(ctx: Context, vendorId: string) {
             sub.status === 'grace' || sub.status === 'suspended' ? iso(sub.graceEndsAt) : null,
         }
       : null,
-    plan: plan ? planView(plan, rate) : null,
+    plan: plan ? planView(plan) : null,
     usage: {
       products: used(products, limits.products),
       agent_turns: { ...used(usage.agent_turns, limits.agent_turns_per_month), month },
@@ -172,115 +176,82 @@ export async function subscriptionView(ctx: Context, vendorId: string) {
   };
 }
 
-export function invoiceView(inv: InvoiceRow) {
+export function paymentView(p: PaymentRow, now: Date) {
+  const payable = p.status === 'pending' && p.expiresAt > now;
   return {
-    id: inv.id,
-    status: inv.status,
-    plan_id: inv.planId,
-    months: inv.months,
-    list_price_sat: inv.listPriceSat,
-    credit_sat: inv.creditSat,
-    amount_sat: inv.amountSat,
-    bolt11: inv.bolt11,
-    payment_hash: inv.paymentHash,
-    amount_msat: inv.amountMsat,
-    lightning_uri: `lightning:${inv.bolt11}`,
-    description: inv.description,
-    expires_at: iso(inv.expiresAt) as string,
-    created_at: iso(inv.createdAt) as string,
+    id: p.id,
+    status: p.status,
+    plan_id: p.planId,
+    months: p.months,
+    list_price: money(p.listPrice, p.currency),
+    credit: money(p.credit, p.currency),
+    amount: money(p.amount, p.currency),
+    checkout_url: payable ? p.checkoutUrl : null,
+    expires_at: iso(p.expiresAt) as string,
+    created_at: iso(p.createdAt) as string,
     covers: {
-      from: iso(inv.periodStart ?? inv.createdAt) as string,
-      to: iso(inv.periodEnd ?? inv.createdAt) as string,
+      from: iso(p.periodStart ?? p.createdAt) as string,
+      to: iso(p.periodEnd ?? p.createdAt) as string,
     },
-    settled_at: iso(inv.settledAt),
-    preimage: inv.preimage,
+    paid_at: iso(p.paidAt),
   };
 }
 
-/**
- * The QR code the dashboard shows while the invoice can be paid (architecture.md 3.7, step 2), as for an order's
- * checkout. The list leaves it out: only the invoice being paid needs one.
- */
-async function withQr<T extends ReturnType<typeof invoiceView>>(
-  v: T,
-): Promise<T & { qr_svg?: string }> {
-  if (v.status !== 'pending') return v;
-  return {
-    ...v,
-    qr_svg: await QRCode.toString(v.bolt11.toUpperCase(), { type: 'svg', margin: 1 }),
-  };
-}
-
-export async function findInvoice(ctx: Context, vendorId: string, id: string) {
-  if (!isUuid(id)) throw new AppError('NOT_FOUND', 'No such invoice.');
-  const [inv] = await ctx.db
+export async function findPayment(ctx: Context, vendorId: string, id: string) {
+  if (!isUuid(id)) throw new AppError('NOT_FOUND', 'No such payment.');
+  const [p] = await ctx.db
     .select()
-    .from(si)
-    .where(and(eq(si.id, id), eq(si.vendorId, vendorId)));
-  if (!inv) throw new AppError('NOT_FOUND', 'No such invoice.');
-  return withQr(invoiceView(inv));
+    .from(sp)
+    .where(and(eq(sp.id, id), eq(sp.vendorId, vendorId)));
+  if (!p) throw new AppError('NOT_FOUND', 'No such payment.');
+  return paymentView(p, ctx.now());
 }
 
-export async function listInvoices(
+export async function listPayments(
   ctx: Context,
   vendorId: string,
   q: { cursor?: string | undefined; limit: number },
 ) {
-  const conds = [eq(si.vendorId, vendorId)];
+  const conds = [eq(sp.vendorId, vendorId)];
   if (q.cursor) {
     const c = decodeCursor(q.cursor);
     conds.push(
-      or(lt(si.createdAt, c.at), and(eq(si.createdAt, c.at), lt(si.id, c.id))) as ReturnType<
+      or(lt(sp.createdAt, c.at), and(eq(sp.createdAt, c.at), lt(sp.id, c.id))) as ReturnType<
         typeof eq
       >,
     );
   }
   const rows = await ctx.db
     .select()
-    .from(si)
+    .from(sp)
     .where(and(...conds))
-    .orderBy(desc(si.createdAt), desc(si.id))
+    .orderBy(desc(sp.createdAt), desc(sp.id))
     .limit(q.limit + 1);
   const page = rows.slice(0, q.limit);
   const last = page.at(-1);
+  const now = ctx.now();
   return {
-    data: page.map(invoiceView),
+    data: page.map((p) => paymentView(p, now)),
     next_cursor: rows.length > q.limit && last ? encodeCursor(last.createdAt, last.id) : null,
   };
 }
-
 // ---------------------------------------------------------------------------------------------- trial
 
-/** One trial per wallet: an NWC wallet by its public key, a Lightning Address by the address. */
-const walletClaimOf = (w: { walletPubkey: string | null; lud16: string | null } | undefined) =>
-  w?.walletPubkey ?? (w?.lud16 ? `lud16:${w.lud16.toLowerCase()}` : null);
-
 /**
- * A 14-day Pro trial, started when the shop is created. No wallet is needed: the shop and the dashboard work in
- * full, only orders wait for a wallet. One trial per Nostr key and per wallet: the claims are written with the
- * subscription, and a wallet linked later joins them (claimTrialWallet).
+ * A 14-day Pro trial, started when the shop is created. One trial per account email: the claim is written with the
+ * subscription, and a second shop of the same account is refused.
  */
 export async function startTrial(ctx: Context, vendorId: string, planId: string) {
   if (planId !== TRIAL_PLAN)
     throw new AppError('VALIDATION_FAILED', `The trial is on the ${TRIAL_PLAN} plan.`, {
       errors: [{ field: 'plan_id', message: `Must be ${TRIAL_PLAN}` }],
     });
-  const [wallet] = await ctx.db
-    .select()
-    .from(core.walletConnections)
-    .where(
-      and(
-        eq(core.walletConnections.owner, 'vendor'),
-        eq(core.walletConnections.vendorId, vendorId),
-        eq(core.walletConnections.status, 'active'),
-      ),
-    );
-  const walletClaim = walletClaimOf(wallet);
+  const email = await accountEmailOf(ctx.db, vendorId);
 
   const now = ctx.now();
   const end = new Date(now.getTime() + TRIAL_DAYS * DAY_MS);
-  const used = (claim: 'key' | 'wallet' | 'subscription') =>
-    new AppError('TRIAL_ALREADY_USED', 'A trial was already used by this key or by this wallet.', {
+  const used = (claim: 'email' | 'subscription') =>
+    new AppError('TRIAL_ALREADY_USED', 'A trial was already used by this account.', {
       errors: [{ claim }],
     });
 
@@ -291,21 +262,13 @@ export async function startTrial(ctx: Context, vendorId: string, planId: string)
       .where(eq(subscriptions.vendorId, vendorId));
     if (existing) throw used('subscription');
 
-    const keys = await tx
-      .select({ pubkey: vendorKeys.pubkey })
-      .from(vendorKeys)
-      .where(eq(vendorKeys.vendorId, vendorId));
-    const claims = [
-      ...keys.map((k) => ({ claimKey: `key:${k.pubkey}`, kind: 'key' as const })),
-      ...(walletClaim ? [{ claimKey: `wallet:${walletClaim}`, kind: 'wallet' as const }] : []),
-    ];
-    for (const c of claims) {
+    if (email) {
       const ok = await tx
         .insert(trialClaims)
-        .values({ claimKey: c.claimKey, vendorId, claimedAt: now })
+        .values({ claimKey: trialClaimKey(email), vendorId, claimedAt: now })
         .onConflictDoNothing()
         .returning({ key: trialClaims.claimKey });
-      if (ok.length === 0) throw used(c.kind);
+      if (ok.length === 0) throw used('email');
     }
     const [sub] = await tx
       .insert(subscriptions)
@@ -331,43 +294,12 @@ export async function startTrial(ctx: Context, vendorId: string, planId: string)
   });
   return subscriptionView(ctx, vendorId);
 }
-
-/**
- * A wallet linked during an unpaid trial joins the trial's claims, in the caller's transaction, so one wallet still
- * gives one trial when the trial started before any wallet. A wallet that already gave another shop its trial is
- * refused until the vendor pays for a plan.
- */
-export async function claimTrialWallet(
-  tx: Database,
-  vendorId: string,
-  wallet: { walletPubkey: string | null; lud16: string | null },
-  now: Date,
-) {
-  const claim = walletClaimOf(wallet);
-  if (!claim) return;
-  const [sub] = await tx.select().from(subscriptions).where(eq(subscriptions.vendorId, vendorId));
-  if (!sub || sub.status !== 'trialing' || !sub.trialEndsAt || now >= sub.trialEndsAt) return;
-  const claimKey = `wallet:${claim}`;
-  const [held] = await tx.select().from(trialClaims).where(eq(trialClaims.claimKey, claimKey));
-  if (held && held.vendorId !== vendorId)
-    throw new AppError(
-      'TRIAL_ALREADY_USED',
-      'Ce portefeuille a déjà servi à l’essai gratuit d’une autre boutique. Choisissez une formule, ou liez un autre portefeuille.',
-      { errors: [{ claim: 'wallet' }] },
-    );
-  if (!held)
-    await tx
-      .insert(trialClaims)
-      .values({ claimKey, vendorId, claimedAt: now })
-      .onConflictDoNothing();
-}
-
-// ---------------------------------------------------------------------------------------------- invoices
+// ---------------------------------------------------------------------------------------------- payments
 
 interface Priced {
-  listPriceSat: number;
-  creditSat: number;
-  amountSat: number;
+  listPrice: number;
+  credit: number;
+  amount: number;
   from: Date;
   to: Date;
 }
@@ -385,7 +317,7 @@ async function checkFits(ctx: Context, vendorId: string, plan: PlanRow) {
 }
 
 /** Prices a purchase and works out the period it will cover, or refuses it (the rules of section 3.7). */
-export async function priceInvoice(
+export async function pricePurchase(
   ctx: Context,
   vendorId: string,
   plan: PlanRow,
@@ -406,9 +338,9 @@ export async function priceInvoice(
         { errors: [{ field: 'months', message: 'Covered by the credit' }] },
       );
     return {
-      listPriceSat: list,
-      creditSat: credit,
-      amountSat: list - credit,
+      listPrice: list,
+      credit,
+      amount: list - credit,
       from,
       to: addMonths(from, months),
     };
@@ -439,7 +371,7 @@ export async function priceInvoice(
     const [current] = await ctx.db.select().from(plans).where(eq(plans.id, sub.planId));
     const paidFrom = sub.trialEndsAt ? maxDate(now, sub.trialEndsAt) : now;
     const days = Math.max(0, Math.floor((sub.periodEnd.getTime() - paidFrom.getTime()) / DAY_MS));
-    const credit = Math.floor(((current?.monthlyPriceSat ?? 0) * days) / 30);
+    const credit = Math.floor(((current?.monthlyPrice ?? 0) * days) / 30);
     return priced(now, credit);
   }
 
@@ -455,74 +387,83 @@ export async function priceInvoice(
 }
 
 /**
- * Prices the purchase, then asks the platform wallet for an invoice, outside any transaction. A wrong answer from
- * the wallet never becomes an invoice (architecture.md section 3.6).
+ * Prices the purchase, then asks Stripe for a Checkout Session on the platform account, outside any transaction.
+ * Older sessions of this vendor that are still open are ended: the newest purchase is the one being paid.
  */
-export async function createSubscriptionInvoice(
+export async function createSubscriptionPayment(
   ctx: Context,
   vendorId: string,
   input: { plan_id: string; months: number },
 ) {
   const plan = await findPlan(ctx.db, input.plan_id);
   const sub = await currentSubscription(ctx, vendorId);
-  const p = await priceInvoice(ctx, vendorId, plan, input.months, sub);
-  const amountMsat = p.amountSat * 1000;
-  const description = `Selly ${plan.name} ${input.months} mois`;
+  const p = await pricePurchase(ctx, vendorId, plan, input.months, sub);
+  const account = await accountEmailOf(ctx.db, vendorId);
+  const now = ctx.now();
+  const id = uuidv7();
+  const base = ctx.config.APP_BASE_URL;
 
-  let made: Awaited<ReturnType<ReturnType<Context['invoices']['forPlatform']>['makeInvoice']>>;
+  let session: Awaited<ReturnType<Context['payments']['createCheckout']>>;
   try {
-    made = await ctx.invoices.forPlatform().makeInvoice({
-      vendorId,
-      amountMsat,
-      description,
-      expirySeconds: INVOICE_EXPIRY_SECONDS,
+    session = await ctx.payments.createCheckout({
+      kind: 'subscription',
+      reference: id,
+      amount: p.amount,
+      currency: plan.currency,
+      description: `Selly ${plan.name}, ${input.months} ${input.months === 1 ? 'month' : 'months'}`,
+      customerEmail: account ?? undefined,
+      successUrl: `${base}/app/billing?paid=1`,
+      cancelUrl: `${base}/app/billing`,
+      expiresAt: new Date(now.getTime() + CHECKOUT_EXPIRY_MS),
     });
   } catch (err) {
-    ctx.log.warn({ err: String(err), vendorId }, 'platform make_invoice failed');
+    ctx.log.warn({ err: String(err), vendorId }, 'subscription checkout not created');
     throw new AppError(
       'PAYMENT_UNAVAILABLE',
-      'The invoice could not be created. Try again in a few minutes.',
-      { headers: { 'Retry-After': '60' } },
-    );
-  }
-  if (
-    made.amountMsat !== amountMsat ||
-    made.expiresAt <= ctx.now() ||
-    !/^[0-9a-f]{64}$/.test(made.paymentHash)
-  ) {
-    throw new AppError(
-      'PAYMENT_UNAVAILABLE',
-      'The wallet returned an invoice that does not match the request.',
+      'The payment page could not be created. Try again in a few minutes.',
       { headers: { 'Retry-After': '60' } },
     );
   }
 
-  const [inv] = await ctx.db
-    .insert(si)
-    .values({
-      vendorId,
-      subscriptionId: sub?.row.id ?? null,
-      planId: plan.id,
-      months: input.months,
-      listPriceSat: p.listPriceSat,
-      creditSat: p.creditSat,
-      amountSat: p.amountSat,
-      walletConnectionId: made.walletConnectionId,
-      source: made.source,
-      bolt11: made.bolt11,
-      paymentHash: made.paymentHash,
-      amountMsat,
-      description,
-      verifyUrl: made.verifyUrl ?? null,
-      expiresAt: made.expiresAt,
-      periodStart: p.from,
-      periodEnd: p.to,
-      createdAt: ctx.now(),
-    })
-    .returning();
-  return withQr(invoiceView(inv as InvoiceRow));
+  const [row, older] = await ctx.db.transaction(async (tx) => {
+    const older = await tx
+      .update(sp)
+      .set({ status: 'cancelled' })
+      .where(and(eq(sp.vendorId, vendorId), eq(sp.status, 'pending')))
+      .returning({ provider: sp.provider, providerSessionId: sp.providerSessionId });
+    const [inserted] = await tx
+      .insert(sp)
+      .values({
+        id,
+        vendorId,
+        subscriptionId: sub?.row.id ?? null,
+        planId: plan.id,
+        months: input.months,
+        listPrice: p.listPrice,
+        credit: p.credit,
+        amount: p.amount,
+        currency: plan.currency,
+        provider: ctx.payments.name,
+        providerSessionId: session.sessionId,
+        checkoutUrl: session.url,
+        expiresAt: session.expiresAt,
+        periodStart: p.from,
+        periodEnd: p.to,
+        createdAt: now,
+      })
+      .returning();
+    return [inserted as PaymentRow, older] as const;
+  });
+  for (const o of older) {
+    if (o.provider !== ctx.payments.name) continue;
+    await ctx.payments
+      .expireCheckout(o.providerSessionId)
+      .catch((err) =>
+        ctx.log.warn({ err: String(err) }, 'could not end an older subscription checkout'),
+      );
+  }
+  return paymentView(row, now);
 }
-
 // ---------------------------------------------------------------------------------------------- settlement
 
 /** Tells the dashboard (subscription.updated) and the agent (entitlements.changed), in the caller's transaction. */
@@ -565,7 +506,7 @@ async function announce(
 }
 
 /**
- * The new state of a subscription once an invoice for `planId` and `months` is paid (the rules of section 3.7).
+ * The new state of a subscription once a payment for `planId` and `months` is paid (the rules of section 3.7).
  * Every payment extends the service, even an unexpected one: money is never kept without service in return.
  */
 function applyPayment(
@@ -607,7 +548,7 @@ function applyPayment(
     : {};
   const tail = st.next?.planId ?? st.planId;
   if (planId === tail || st.next) {
-    // A renewal, or (rarely) a second invoice paid for another plan while one is booked: extend the period.
+    // A renewal, or (rarely) a second payment for another plan while one is booked: extend the period.
     const from = maxDate(now, sub.currentPeriodEnd);
     const to = addMonths(from, months);
     return { values: { ...base, status: 'active', currentPeriodEnd: to }, from, to };
@@ -629,37 +570,72 @@ function applyPayment(
   };
 }
 
-export type SubscriptionSettleResult = 'settled' | 'duplicate' | 'unknown';
+export type SubscriptionSettleResult = 'settled' | 'duplicate' | 'unknown' | 'mismatch';
+type Provider = PaymentRow['provider'];
 
 /**
- * A subscription invoice was paid, as the platform wallet confirmed with lookup_invoice (ADR-06). One transaction
- * marks it settled and extends the subscription. Idempotent: a second call changes nothing.
+ * A subscription Checkout Session was paid. One transaction marks the payment paid and extends the subscription.
+ * When the caller knows what Stripe charged, it must equal what we asked for. Idempotent: a second call changes
+ * nothing.
  */
-export async function settleSubscriptionInvoice(
+export async function settleSubscriptionPayment(
   ctx: Context,
-  input: { invoiceId: string; preimage?: string | undefined },
+  input: {
+    provider: Provider;
+    providerSessionId: string;
+    paymentIntentId?: string | undefined;
+    amount?: number | undefined;
+    currency?: string | undefined;
+  },
 ): Promise<SubscriptionSettleResult> {
   const now = ctx.now();
   return ctx.db.transaction(async (tx) => {
-    const [inv] = await tx.select().from(si).where(eq(si.id, input.invoiceId));
-    if (!inv) return 'unknown';
-    if (inv.status === 'settled') return 'duplicate';
-    if (input.preimage && sha256Hex(Buffer.from(input.preimage, 'hex')) !== inv.paymentHash)
-      throw new Error('preimage does not match the payment hash');
-    // A late payment (expired invoice) counts too: it cannot be withdrawn from the payer's wallet.
+    const [pay] = await tx
+      .select()
+      .from(sp)
+      .where(
+        and(eq(sp.provider, input.provider), eq(sp.providerSessionId, input.providerSessionId)),
+      );
+    if (!pay) return 'unknown';
+    if (pay.status === 'paid') return 'duplicate';
+    if (
+      (input.amount !== undefined && input.amount !== pay.amount) ||
+      (input.currency !== undefined && input.currency.toUpperCase() !== pay.currency)
+    ) {
+      ctx.log.error(
+        {
+          paymentId: pay.id,
+          expected: [pay.amount, pay.currency],
+          got: [input.amount, input.currency],
+        },
+        'subscription payment does not match the amount we asked for: not settled',
+      );
+      await audit(tx, {
+        actor: 'system',
+        action: 'subscription.payment_mismatch',
+        target: pay.vendorId,
+        details: { payment_id: pay.id },
+      });
+      return 'mismatch';
+    }
+    // A late payment (expired or cancelled session) counts too: money is never kept without service in return.
     const claimed = await tx
-      .update(si)
-      .set({ status: 'settled', settledAt: now, preimage: input.preimage ?? null })
-      .where(and(eq(si.id, inv.id), eq(si.status, inv.status)))
-      .returning({ id: si.id });
+      .update(sp)
+      .set({
+        status: 'paid',
+        paidAt: now,
+        providerPaymentIntentId: input.paymentIntentId ?? pay.providerPaymentIntentId,
+      })
+      .where(and(eq(sp.id, pay.id), eq(sp.status, pay.status)))
+      .returning({ id: sp.id });
     if (claimed.length === 0) return 'duplicate';
 
     const [sub] = await tx
       .select()
       .from(subscriptions)
-      .where(eq(subscriptions.vendorId, inv.vendorId))
+      .where(eq(subscriptions.vendorId, pay.vendorId))
       .for('update');
-    const next = applyPayment(sub ?? null, inv.planId, inv.months, now);
+    const next = applyPayment(sub ?? null, pay.planId, pay.months, now);
     let saved: SubRow | undefined;
     if (sub) {
       [saved] = await tx
@@ -671,8 +647,8 @@ export async function settleSubscriptionInvoice(
       [saved] = await tx
         .insert(subscriptions)
         .values({
-          vendorId: inv.vendorId,
-          planId: inv.planId,
+          vendorId: pay.vendorId,
+          planId: pay.planId,
           status: 'active',
           currentPeriodStart: next.from,
           currentPeriodEnd: next.to,
@@ -683,105 +659,93 @@ export async function settleSubscriptionInvoice(
     }
     const s = saved as SubRow;
     await tx
-      .update(si)
+      .update(sp)
       .set({ subscriptionId: s.id, periodStart: next.from, periodEnd: next.to })
-      .where(eq(si.id, inv.id));
+      .where(eq(sp.id, pay.id));
     await audit(tx, {
       actor: 'system',
-      action: inv.status === 'pending' ? 'subscription.paid' : 'subscription.paid_late',
-      target: inv.vendorId,
+      action: pay.status === 'pending' ? 'subscription.paid' : 'subscription.paid_late',
+      target: pay.vendorId,
       details: {
-        invoice_id: inv.id,
-        plan_id: inv.planId,
-        months: inv.months,
-        amount_sat: inv.amountSat,
+        payment_id: pay.id,
+        plan_id: pay.planId,
+        months: pay.months,
+        amount: pay.amount,
+        currency: pay.currency,
       },
     });
-    await announce(tx, s, now, { reason: 'paid', invoice_id: inv.id });
+    await announce(tx, s, now, { reason: 'paid', payment_id: pay.id });
     return 'settled';
   });
 }
 
-/** A payment notification from the platform wallet: only a direct lookup can settle (ADR-06). */
-export async function confirmSubscriptionPayment(
-  ctx: Context,
-  n: { walletConnectionId: string; paymentHash: string },
-): Promise<SubscriptionSettleResult | 'pending'> {
-  const [inv] = await ctx.db
-    .select()
-    .from(si)
-    .where(and(eq(si.walletConnectionId, n.walletConnectionId), eq(si.paymentHash, n.paymentHash)));
-  if (!inv) return 'unknown';
-  if (inv.status === 'settled') return 'duplicate';
-  const state = await ctx.invoices.forPlatform().lookupInvoice({
-    vendorId: inv.vendorId,
-    walletConnectionId: inv.walletConnectionId,
-    paymentHash: inv.paymentHash,
-    verifyUrl: inv.verifyUrl,
-  });
-  if (!state.settled) return 'pending';
-  return settleSubscriptionInvoice(ctx, { invoiceId: inv.id, preimage: state.preimage });
-}
-
-/**
- * One pass over open subscription invoices: settle the paid ones, expire the others past their deadline after one
- * last look. A wallet that cannot be asked keeps its invoices open 30 more minutes.
- */
-/** Subscription invoices that expired in the last 24 hours: a late payment still buys its months. */
-export async function reconcileLateSubscriptionInvoices(
+/** Subscription payments that expired in the last 24 hours: a late payment still buys its months. */
+export async function reconcileLateSubscriptionPayments(
   ctx: Context,
   log?: { warn: (o: object, m: string) => void },
 ) {
   const now = ctx.now();
   const stale = await ctx.db
     .select()
-    .from(si)
-    .where(and(eq(si.status, 'expired'), gt(si.expiresAt, new Date(now.getTime() - DAY_MS))))
+    .from(sp)
+    .where(
+      and(
+        inArray(sp.status, ['expired', 'cancelled']),
+        eq(sp.provider, ctx.payments.name),
+        gt(sp.expiresAt, new Date(now.getTime() - DAY_MS)),
+      ),
+    )
     .limit(500);
   let settled = 0;
-  for (const inv of stale) {
+  for (const pay of stale) {
     try {
-      const found = await ctx.invoices.forPlatform().lookupInvoice({
-        vendorId: inv.vendorId,
-        walletConnectionId: inv.walletConnectionId,
-        paymentHash: inv.paymentHash,
-        verifyUrl: inv.verifyUrl,
-      });
+      const found = await ctx.payments.lookupCheckout(pay.providerSessionId);
       if (
-        found.settled &&
-        (await settleSubscriptionInvoice(ctx, { invoiceId: inv.id, preimage: found.preimage })) ===
-          'settled'
+        found.status === 'paid' &&
+        (await settleSubscriptionPayment(ctx, {
+          provider: pay.provider,
+          providerSessionId: pay.providerSessionId,
+          paymentIntentId: found.paymentIntentId,
+          amount: found.amount,
+          currency: found.currency,
+        })) === 'settled'
       )
         settled++;
     } catch (err) {
-      log?.warn({ err: String(err), invoice: inv.id }, 'late subscription lookup failed');
+      log?.warn({ err: String(err), payment: pay.id }, 'late subscription lookup failed');
     }
   }
   return { checked: stale.length, settled };
 }
 
-export async function reconcileSubscriptionInvoices(
+/**
+ * One pass over open subscription payments: settle the paid ones, expire the others past their deadline after one
+ * last look. A session that cannot be looked up stays open 30 more minutes.
+ */
+export async function reconcileSubscriptionPayments(
   ctx: Context,
   log?: { warn: (o: object, m: string) => void },
 ) {
   const now = ctx.now();
-  const open = await ctx.db.select().from(si).where(eq(si.status, 'pending')).limit(200);
+  const open = await ctx.db
+    .select()
+    .from(sp)
+    .where(and(eq(sp.status, 'pending'), eq(sp.provider, ctx.payments.name)))
+    .limit(200);
   let settled = 0;
   let expired = 0;
-  for (const inv of open) {
+  for (const pay of open) {
     let failed = false;
     try {
-      const found = await ctx.invoices.forPlatform().lookupInvoice({
-        vendorId: inv.vendorId,
-        walletConnectionId: inv.walletConnectionId,
-        paymentHash: inv.paymentHash,
-        verifyUrl: inv.verifyUrl,
-      });
-      if (found.settled) {
+      const found = await ctx.payments.lookupCheckout(pay.providerSessionId);
+      if (found.status === 'paid') {
         if (
-          (await settleSubscriptionInvoice(ctx, {
-            invoiceId: inv.id,
-            preimage: found.preimage,
+          (await settleSubscriptionPayment(ctx, {
+            provider: pay.provider,
+            providerSessionId: pay.providerSessionId,
+            paymentIntentId: found.paymentIntentId,
+            amount: found.amount,
+            currency: found.currency,
           })) === 'settled'
         )
           settled++;
@@ -789,21 +753,20 @@ export async function reconcileSubscriptionInvoices(
       }
     } catch (err) {
       failed = true;
-      log?.warn({ err: String(err), invoice: inv.id }, 'subscription lookup_invoice failed');
+      log?.warn({ err: String(err), payment: pay.id }, 'subscription checkout lookup failed');
     }
-    const deadline = inv.expiresAt.getTime() + (failed ? UNREACHABLE_WALLET_GRACE_MS : 0);
+    const deadline = pay.expiresAt.getTime() + (failed ? UNREACHABLE_PROVIDER_GRACE_MS : 0);
     if (now.getTime() >= deadline) {
       const rows = await ctx.db
-        .update(si)
+        .update(sp)
         .set({ status: 'expired' })
-        .where(and(eq(si.id, inv.id), eq(si.status, 'pending')))
-        .returning({ id: si.id });
+        .where(and(eq(sp.id, pay.id), eq(sp.status, 'pending')))
+        .returning({ id: sp.id });
       expired += rows.length;
     }
   }
   return { checked: open.length, settled, expired };
 }
-
 // ---------------------------------------------------------------------------------------------- status job
 
 /**

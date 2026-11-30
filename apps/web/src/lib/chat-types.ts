@@ -18,7 +18,6 @@ export interface OrderCard {
   number: string;
   status: OrderStatus;
   total: Money;
-  total_sat: number;
   checkout_url: string;
   expires_at: string | null;
 }

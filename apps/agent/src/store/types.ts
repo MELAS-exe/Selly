@@ -17,12 +17,12 @@ export interface ConversationState {
   /** Variant ids and quantities the customer wants to buy. */
   cart?: { variant_id: string; quantity: number }[];
   /** Last quote total, so create_order can send expected_total. */
-  lastQuoteTotal?: { amount: number; currency: 'XOF' | 'SAT' };
+  lastQuoteTotal?: { amount: number; currency: string };
   /** The last quote: create_order must use the same items and delivery, and sends its total. */
   lastQuote?: {
     items: { variant_id: string; quantity: number }[];
     delivery: unknown;
-    total: { amount: number; currency: 'XOF' | 'SAT' };
+    total: { amount: number; currency: string };
     /** Discount asked in quote_cart; sent again to create_order, where core caps it again. */
     discountPct?: number;
   };
@@ -32,7 +32,7 @@ export interface ConversationState {
   orders?: Record<string, string>;
   /** Vendor assistant: draft under review. */
   draftId?: string;
-  /** Vendor assistant: the last risky change, undoable with the « Annuler » button for 5 minutes. */
+  /** Vendor assistant: the last risky change, undoable with the « Undo » button for 5 minutes. */
   undo?: UndoAction & { id: string; expiresAt: string };
   /** Vendor assistant: answers to the draft's questions, sent on confirmation. */
   draftAnswers?: Record<string, string>;
@@ -225,6 +225,6 @@ export type UndoAction =
       kind: 'price';
       productId: string;
       title: string;
-      previous: { amount: number; currency: 'XOF' | 'SAT' };
+      previous: { amount: number; currency: string };
     }
   | { kind: 'stock'; productId: string; variantId: string; title: string; previousOnHand: number };

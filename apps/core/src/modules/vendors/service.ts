@@ -1,6 +1,7 @@
 // The vendor's shop: creation after sign-in, profile and settings (architecture.md section 5.2 group D).
 import { core } from '@selly/db';
-import { and, eq, isNull, sql } from '@selly/db/orm';
+import { eq, sql } from '@selly/db/orm';
+import { isSupportedCurrency } from '@selly/money';
 import { z } from 'zod';
 import type { Context } from '../../context';
 import { AppError } from '../../errors';
@@ -9,48 +10,40 @@ import type { Session } from '../auth/service';
 import { alertSettings, bannerView, type Vendor, vendorSettings } from '../catalog/store';
 import { audit } from '../events/outbox';
 import { DISPLAY_WIDTH, processUpload, WIDTHS } from '../media/images';
+import { payoutsReady } from '../payouts/service';
 import { startTrial, TRIAL_PLAN } from '../subscriptions/billing';
 import { currentSubscription } from '../subscriptions/service';
-import { liveWallet } from '../wallet/service';
 
-const { vendors, vendorKeys, vendorSessions, products } = core;
+const { vendors, vendorAccounts, vendorSessions, products } = core;
 
 /** Words a shop cannot take as its slug: they name our own pages or would mislead customers. */
 const RESERVED_SLUGS = new Set([
   'admin',
   'api',
   'app',
-  'aide',
   'help',
   'login',
+  'pricing',
   'selly',
+  'signup',
   'support',
-  'tarifs',
   'www',
 ]);
 const SLUG = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 const E164 = /^\+[1-9][0-9]{7,14}$/;
 
 export async function vendorView(ctx: Context, v: Vendor) {
-  const [wallet, sub] = await Promise.all([
-    liveWallet(ctx.db, { owner: 'vendor', vendorId: v.id }),
+  const [sub, payouts] = await Promise.all([
     currentSubscription(ctx, v.id),
+    payoutsReady(ctx, v.id),
   ]);
-  const blockers: (
-    | 'wallet_missing'
-    | 'wallet_degraded'
-    | 'subscription_required'
-    | 'subscription_suspended'
-  )[] = [];
-  if (!wallet) blockers.push('wallet_missing');
-  else if (wallet.status === 'degraded') blockers.push('wallet_degraded');
+  const blockers: ('payouts_missing' | 'subscription_required' | 'subscription_suspended')[] = [];
+  if (!payouts) blockers.push('payouts_missing');
   if (!sub) blockers.push('subscription_required');
   else if (sub.status === 'suspended') blockers.push('subscription_suspended');
-  // Published: a running plan and a wallet (storeState). A wallet that stopped answering keeps the shop online,
-  // with its own blocker. Without a wallet the vendor works on the shop and sees it in preview.
-  const live =
-    v.status === 'active' &&
-    !blockers.some((b) => b.startsWith('subscription_') || b === 'wallet_missing');
+  // Published: a running plan (storeState). Without finished payouts the shop is shown and answers questions, but
+  // takes no orders (accepting_orders).
+  const live = v.status === 'active' && !blockers.some((b) => b.startsWith('subscription_'));
   const s = vendorSettings(v);
   const raw = v.settings as {
     agent?: { keep_logs?: boolean };
@@ -59,12 +52,12 @@ export async function vendorView(ctx: Context, v: Vendor) {
     id: v.id,
     display_name: v.displayName,
     slug: v.slug,
-    contact_whatsapp_e164: v.contactWhatsappE164,
+    contact_phone_e164: v.contactPhoneE164,
+    currency: v.currency,
     locale: v.locale,
     status: v.status,
     store_url: `${ctx.config.APP_BASE_URL}/s/${v.slug}`,
     settings: {
-      pricing_currency: s.pricingCurrency,
       delivery: s.delivery,
       hours: s.hours,
       policies: s.policies,
@@ -88,11 +81,18 @@ export async function vendorView(ctx: Context, v: Vendor) {
       alerts: alertSettings(v),
     },
     live,
-    accepting_orders: live,
+    accepting_orders: live && payouts,
     live_blockers: blockers,
     created_at: iso(v.createdAt) as string,
   };
 }
+
+const LOCALE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+const currencyBody = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .refine(isSupportedCurrency, 'This currency is not supported.');
 
 export const createBody = z.strictObject({
   display_name: z.string().trim().min(2).max(60),
@@ -101,14 +101,15 @@ export const createBody = z.strictObject({
     .trim()
     .toLowerCase()
     .regex(SLUG, 'Use 3 to 40 characters: a-z, 0-9 and hyphens, not at the ends.'),
-  contact_whatsapp_e164: z
+  contact_phone_e164: z
     .string()
-    .regex(E164, 'Use the international format, e.g. +221771234567')
+    .regex(E164, 'Use the international format, e.g. +14155550123')
     .optional(),
-  locale: z.enum(['fr-SN', 'en', 'wo-SN']).optional(),
+  currency: currencyBody.optional(),
+  locale: z.string().regex(LOCALE).max(20).optional(),
 });
 
-/** The shop of a signed-in key that has none yet. The signing key becomes its first key. */
+/** The shop of a signed-in account that has none yet. The account owns it. */
 export async function createVendor(ctx: Context, s: Session, body: z.infer<typeof createBody>) {
   if (s.vendorId) throw new AppError('VALIDATION_FAILED', 'This session already has a shop.');
   if (RESERVED_SLUGS.has(body.slug)) {
@@ -116,11 +117,14 @@ export async function createVendor(ctx: Context, s: Session, body: z.infer<typeo
       errors: [{ field: 'slug', message: 'Reserved' }],
     });
   }
-  const now = ctx.now();
   const vendor = await ctx.db.transaction(async (tx) => {
-    const [owned] = await tx.select().from(vendorKeys).where(eq(vendorKeys.pubkey, s.pubkey));
-    if (owned)
-      throw new AppError('VALIDATION_FAILED', 'This key already belongs to a shop. Sign in again.');
+    const [owner] = await tx
+      .select()
+      .from(vendorAccounts)
+      .where(eq(vendorAccounts.id, s.accountId))
+      .for('update');
+    if (owner?.vendorId)
+      throw new AppError('VALIDATION_FAILED', 'This account already has a shop. Sign in again.');
     const [taken] = await tx
       .select({ id: vendors.id })
       .from(vendors)
@@ -135,21 +139,23 @@ export async function createVendor(ctx: Context, s: Session, body: z.infer<typeo
       .values({
         displayName: body.display_name,
         slug: body.slug,
-        contactWhatsappE164: body.contact_whatsapp_e164 ?? null,
-        locale: body.locale ?? 'fr-SN',
+        contactPhoneE164: body.contact_phone_e164 ?? null,
+        currency: body.currency ?? 'USD',
+        locale: body.locale ?? 'en-US',
         // The agent waits until the shop is live and the vendor switches it on.
         settings: { agent: { enabled: false } },
       })
       .returning();
     const created = v as Vendor;
     await tx
-      .insert(vendorKeys)
-      .values({ pubkey: s.pubkey, vendorId: created.id, label: 'Première clé', lastUsedAt: now });
-    // Every open session of this key now belongs to the shop.
+      .update(vendorAccounts)
+      .set({ vendorId: created.id })
+      .where(eq(vendorAccounts.id, s.accountId));
+    // Every open session of this account now belongs to the shop.
     await tx
       .update(vendorSessions)
       .set({ vendorId: created.id })
-      .where(and(eq(vendorSessions.pubkey, s.pubkey), isNull(vendorSessions.vendorId)));
+      .where(eq(vendorSessions.accountId, s.accountId));
     await audit(tx, {
       actor: `vendor:${created.id}`,
       action: 'vendor.created',
@@ -158,17 +164,21 @@ export async function createVendor(ctx: Context, s: Session, body: z.infer<typeo
     });
     return created;
   });
-  // Every new shop starts on the free trial. A key that already had one gets none: the shop then needs a plan.
+  // Every new shop starts on the free trial. An account that already had one gets none: the shop then needs a plan.
   await startTrial(ctx, vendor.id, TRIAL_PLAN).catch((err) => {
     if (!(err instanceof AppError && err.code === 'TRIAL_ALREADY_USED'))
       ctx.log.warn({ err: String(err), vendorId: vendor.id }, 'trial not started');
   });
   return vendorView(ctx, vendor);
 }
-
-/** A zone name without case, accents or extra spaces: "Sacré  Coeur" and "sacre coeur" are one zone. */
+/** A zone name without case, accents or extra spaces: "Côte  Nord" and "cote nord" are one zone. */
 const zoneKey = (label: string) =>
-  label.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  label
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
 
 const heroLine = (max: number) =>
   z
@@ -179,9 +189,11 @@ const heroLine = (max: number) =>
     .optional()
     .transform((v) => v || null);
 
-const money = z.object({ amount: z.number().int().min(0), currency: z.enum(['XOF', 'SAT']) });
+const money = z.object({
+  amount: z.number().int().min(0),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
 const settingsPatch = z.strictObject({
-  pricing_currency: z.enum(['XOF', 'SAT']).optional(),
   delivery: z
     .strictObject({
       zones: z
@@ -273,23 +285,15 @@ const settingsPatch = z.strictObject({
       web_push: z.boolean().optional(),
       // The address itself is set with POST /vendors/me/alerts/email and its code.
       email_enabled: z.boolean().optional(),
-      nostr_dm: z
-        .strictObject({
-          enabled: z.boolean(),
-          pubkey: z
-            .string()
-            .regex(/^[0-9a-f]{64}$/)
-            .nullable(),
-        })
-        .optional(),
     })
     .optional(),
 });
 export const patchBody = z
   .strictObject({
     display_name: z.string().trim().min(2).max(60).optional(),
-    contact_whatsapp_e164: z.string().regex(E164).nullable().optional(),
-    locale: z.enum(['fr-SN', 'en', 'wo-SN']).optional(),
+    contact_phone_e164: z.string().regex(E164).nullable().optional(),
+    currency: currencyBody.optional(),
+    locale: z.string().regex(LOCALE).max(20).optional(),
     settings: settingsPatch.optional(),
   })
   .refine((b) => Object.keys(b).length > 0, 'Nothing to change.');
@@ -348,10 +352,8 @@ export async function patchVendor(ctx: Context, v: Vendor, body: z.infer<typeof 
   const settings = patchedSettings ? mergeSettings(v.settings, patchedSettings) : v.settings;
   const next = vendorSettings({ ...v, settings });
 
-  if (
-    body.settings?.pricing_currency &&
-    body.settings.pricing_currency !== vendorSettings(v).pricingCurrency
-  ) {
+  const currency = body.currency ?? v.currency;
+  if (currency !== v.currency) {
     const [{ n } = { n: 0 }] = await ctx.db
       .select({ n: sql<number>`count(*)::int` })
       .from(products)
@@ -359,36 +361,34 @@ export async function patchVendor(ctx: Context, v: Vendor, body: z.infer<typeof 
     if (n > 0)
       throw new AppError(
         'VALIDATION_FAILED',
-        'The pricing currency cannot change once the shop has products.',
+        'The currency cannot change once the shop has products.',
+        { errors: [{ field: 'currency', message: 'Shop has products' }] },
       );
   }
-  if (next.delivery.zones.some((z) => z.fee.currency !== next.pricingCurrency)) {
-    throw new AppError('VALIDATION_FAILED', `Delivery fees must be in ${next.pricingCurrency}.`, {
+  if (next.delivery.zones.some((z) => z.fee.currency !== currency)) {
+    throw new AppError('VALIDATION_FAILED', `Delivery fees must be in ${currency}.`, {
       errors: [{ field: 'settings.delivery.zones', message: 'Wrong currency' }],
     });
   }
-  if (body.settings?.alerts?.nostr_dm?.enabled) {
+  if (body.settings?.alerts?.email_enabled) {
     const sub = await currentSubscription(ctx, v.id);
-    if (!sub?.limits.nostr_dm_alerts)
-      throw new AppError(
-        'FEATURE_NOT_IN_PLAN',
-        'Nostr direct-message alerts need the Pro or Business plan.',
-      );
+    if (!sub?.limits.email_alerts)
+      throw new AppError('FEATURE_NOT_IN_PLAN', 'Email alerts need the Pro or Business plan.');
   }
 
   const [updated] = await ctx.db
     .update(vendors)
     .set({
       ...(body.display_name !== undefined ? { displayName: body.display_name } : {}),
-      ...(body.contact_whatsapp_e164 !== undefined
-        ? { contactWhatsappE164: body.contact_whatsapp_e164 }
+      ...(body.contact_phone_e164 !== undefined
+        ? { contactPhoneE164: body.contact_phone_e164 }
         : {}),
+      ...(body.currency !== undefined ? { currency: body.currency } : {}),
       ...(body.locale !== undefined ? { locale: body.locale } : {}),
       settings,
       updatedAt: ctx.now(),
     })
     .where(eq(vendors.id, v.id))
-    .returning();
-  // TODO (media): purge the store's CDN URLs once the CDN is configured.
+    .returning(); // TODO (media): purge the store's CDN URLs once the CDN is configured.
   return vendorView(ctx, updated as Vendor);
 }

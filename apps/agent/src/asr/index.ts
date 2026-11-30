@@ -1,12 +1,14 @@
 // Speech to text for customer voice notes (architecture.md sections 3.3, 7.5 and 8.2).
-// Wolof quality must be measured before a provider is chosen (F9), so the MVP ships the interface,
-// a provider that declines (the agent then asks for a written message), and a scripted one for tests.
+// The MVP ships the interface, providers behind it (an HTTP service, Whisper), a provider that declines
+// (the agent then asks for a written message), and a scripted one for tests. Measure a provider on
+// labelled voice notes of your customers' languages before switching it on (eval/asr-eval.ts).
 
 export interface Transcript {
   text: string;
   /** 0 to 1. Below MIN_CONFIDENCE the agent asks for a written message. */
   confidence: number;
-  language: 'fr' | 'wo' | 'en' | 'mixed' | 'unknown';
+  /** ISO 639-1 code of the spoken language ("fr", "en", "es"...), or "mixed" / "unknown". */
+  language: string;
 }
 
 export interface AsrProvider {
@@ -16,7 +18,7 @@ export interface AsrProvider {
 
 export const MIN_ASR_CONFIDENCE = 0.6;
 
-/** No speech-to-text configured: every voice note gets « pouvez-vous l'écrire ? ». */
+/** No speech-to-text configured: every voice note gets « could you write it? ». */
 export class NoAsr implements AsrProvider {
   readonly name = 'none';
   async transcribe() {
@@ -25,11 +27,11 @@ export class NoAsr implements AsrProvider {
 }
 
 /**
- * Any speech-to-text service behind a small HTTP contract, so the team can try Omnilingual ASR (F9)
- * or a commercial service without changing the agent:
+ * Any speech-to-text service behind a small HTTP contract, so the team can try any speech-to-text
+ * service without changing the agent:
  *
  *   POST <ASR_URL>   body: the audio bytes   content-type: audio/webm | audio/ogg | audio/mp4
- *   200 { "text": "...", "confidence": 0.0-1.0, "language": "fr" | "wo" | "en" | "mixed" | "unknown" }
+ *   200 { "text": "...", "confidence": 0.0-1.0, "language": "fr" | "en" | "es" | ... | "mixed" | "unknown" }
  *
  * `scripts/asr-eval.ts` measures a service on labelled voice notes before it is switched on.
  */
@@ -59,21 +61,19 @@ export class HttpAsr implements AsrProvider {
     if (!res.ok) return null;
     const body = (await res.json()) as Partial<Transcript>;
     if (typeof body.text !== 'string' || typeof body.confidence !== 'number') return null;
-    const languages = ['fr', 'wo', 'en', 'mixed', 'unknown'] as const;
+
     return {
       text: body.text,
       confidence: Math.max(0, Math.min(1, body.confidence)),
-      language: languages.includes(body.language as (typeof languages)[number])
-        ? (body.language as Transcript['language'])
-        : 'unknown',
+      language: typeof body.language === 'string' && body.language ? body.language : 'unknown',
     };
   }
 }
 
 /**
  * Whisper behind an OpenAI-compatible `/audio/transcriptions` endpoint (Groq: whisper-large-v3).
- * Whisper has no Wolof: French and English notes work, Wolof ones come back unsure and the agent asks
- * for a written message. Measure it with eval/asr-eval.ts before relying on it.
+ * Whisper covers the major languages; a note it is unsure about comes back with a low confidence and the
+ * agent asks for a written message. Measure it with eval/asr-eval.ts before relying on it.
  */
 export class WhisperAsr implements AsrProvider {
   readonly name: string;
@@ -99,7 +99,7 @@ export class WhisperAsr implements AsrProvider {
     form.set('model', this.model);
     form.set('response_format', 'verbose_json');
     form.set('temperature', '0');
-    // Vocabulary hint: place names and shop words Whisper would otherwise mishear (« Pikine » → « Pékin »).
+    // Vocabulary hint: shop words Whisper could mishear.
     form.set('prompt', this.vocabulary);
     const res = await this.fetchImpl(`${this.baseUrl.replace(/\/$/, '')}/audio/transcriptions`, {
       method: 'POST',
@@ -122,8 +122,7 @@ export class WhisperAsr implements AsrProvider {
   }
 }
 
-export const WHISPER_VOCABULARY =
-  'Dakar, Plateau, Pikine, Guédiawaye, Rufisque, Thiès, Sandaga, FCFA, wax, bazin, boubou, robe, baskets, livraison, commande.';
+export const WHISPER_VOCABULARY = 'order, delivery, pickup, size, color, price, discount, Stripe.';
 
 /** Mean token probability over the segments, lowered by the chance that a segment is not speech. */
 export function whisperConfidence(
@@ -136,14 +135,30 @@ export function whisperConfidence(
   return Math.max(0, Math.min(1, scores.reduce((a, b) => a + b, 0) / scores.length));
 }
 
+const WHISPER_LANGUAGES: Record<string, string> = {
+  english: 'en',
+  french: 'fr',
+  spanish: 'es',
+  portuguese: 'pt',
+  german: 'de',
+  italian: 'it',
+  dutch: 'nl',
+  arabic: 'ar',
+  hindi: 'hi',
+  chinese: 'zh',
+  japanese: 'ja',
+  korean: 'ko',
+  turkish: 'tr',
+  russian: 'ru',
+  swahili: 'sw',
+};
+
+/** Whisper names languages in English (« french »); the agent uses ISO 639-1 codes. */
 function whisperLanguage(language: string | undefined): Transcript['language'] {
   const l = (language ?? '').toLowerCase();
-  if (l === 'french' || l === 'fr') return 'fr';
-  if (l === 'english' || l === 'en') return 'en';
-  if (l === 'wolof' || l === 'wo') return 'wo';
-  return 'unknown';
+  if (/^[a-z]{2}$/.test(l)) return l;
+  return WHISPER_LANGUAGES[l] ?? 'unknown';
 }
-
 /** ASR_URL (any service with the HttpAsr contract), or ASR_PROVIDER=groq-whisper with GROQ_API_KEY. */
 export function asrFromEnv(env: NodeJS.ProcessEnv = process.env): AsrProvider {
   if (env.ASR_PROVIDER === 'groq-whisper') {

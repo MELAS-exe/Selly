@@ -9,7 +9,7 @@ import {
 
 const req = (over: Partial<LlmRequest> = {}): LlmRequest => ({
   purpose: 'reply',
-  system: { stable: 'Tu es l’assistant.', dynamic: 'Boutique: Awa Style' },
+  system: { stable: 'Tu es l’assistant.', dynamic: 'Boutique: Maple & Co' },
   messages: [
     { role: 'user', content: [{ type: 'text', text: 'Robe noire en 42 ?' }] },
     {
@@ -37,7 +37,7 @@ const req = (over: Partial<LlmRequest> = {}): LlmRequest => ({
 describe('OpenAI-compatible provider', () => {
   it('turns the engine’s messages into chat completions messages, tool results as tool messages', () => {
     expect(toChatMessages(req())).toEqual([
-      { role: 'system', content: 'Tu es l’assistant.\n\nBoutique: Awa Style' },
+      { role: 'system', content: 'Tu es l’assistant.\n\nBoutique: Maple & Co' },
       { role: 'user', content: 'Robe noire en 42 ?' },
       {
         role: 'assistant',

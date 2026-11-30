@@ -7,8 +7,6 @@
 /apps/agent/              @MELAS-exe
 /apps/core/               @MELAS-exe
 /packages/db/             @MELAS-exe
-/packages/nwc/            @MELAS-exe
-/packages/nostr/          @MELAS-exe
 /packages/money/          @MELAS-exe
 /packages/contracts/      @MELAS-exe
 /docs/api.json            @MELAS-exe

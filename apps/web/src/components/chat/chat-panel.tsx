@@ -23,14 +23,14 @@ type Status = 'loading' | 'ready' | 'failed';
 export function ChatPanel({
   slug,
   storeName,
-  whatsappLink,
+  contactLink,
   productId,
   productTitle,
   onClose,
 }: {
   slug: string;
   storeName: string;
-  whatsappLink: string | null;
+  contactLink: string | null;
   productId?: string;
   productTitle?: string;
   onClose: () => void;
@@ -206,16 +206,16 @@ export function ChatPanel({
             <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
               <p className="text-muted">
                 {t('Le chat ne répond pas pour le moment.', 'The chat is not answering right now.')}
-                {whatsappLink &&
-                  t(' Écrivez au vendeur en attendant.', ' Write to the seller meanwhile.')}
+                {contactLink &&
+                  t(' Écrivez à la boutique en attendant.', ' Message the shop meanwhile.')}
               </p>
-              {whatsappLink && (
+              {contactLink && (
                 <a
-                  href={whatsappLink}
+                  href={contactLink}
                   rel="noopener"
                   className="press inline-flex min-h-11 items-center justify-center rounded-[var(--radius-control)] bg-indigo px-4 font-semibold text-paper"
                 >
-                  {t('Écrire sur WhatsApp', 'Write on WhatsApp')}
+                  {t('Écrire à la boutique', 'Message the shop')}
                 </a>
               )}
             </div>
@@ -307,7 +307,9 @@ function CartProposal({ card, onOpen }: { card: CartCard; onOpen: (card: CartCar
               <span className="block truncate">{l.title}</span>
               <span className="block text-sm text-muted">{formatOptions(l.options, lang)}</span>
             </span>
-            <span className="tnum shrink-0">{money(l.unit_price)}</span>
+            <span className="tnum shrink-0">
+              {money(l.unit_price.amount, l.unit_price.currency)}
+            </span>
           </li>
         ))}
       </ul>
@@ -365,7 +367,7 @@ function MessageBubble({
             )}
             <span>
               <span className="block font-semibold">{card.title}</span>
-              <span className="tnum block">{money(card.price)}</span>
+              <span className="tnum block">{money(card.price.amount, card.price.currency)}</span>
             </span>
           </a>
         ) : (
@@ -377,7 +379,7 @@ function MessageBubble({
             <span className="block font-semibold">
               {t('Commande', 'Order')} {card.number}
             </span>
-            <span className="tnum block">{money(card.total)}</span>
+            <span className="tnum block">{money(card.total.amount, card.total.currency)}</span>
             <span className="mt-2 block font-semibold text-[var(--sf-accent-text,#173b32)]">
               {t('Payer la commande →', 'Pay for the order →')}
             </span>

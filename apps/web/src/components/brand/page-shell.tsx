@@ -6,7 +6,7 @@ import { SiteHeader } from './site-header';
 
 /**
  * The frame for the public and sign-in pages: the same paper background, wordmark and hairlines as the landing page.
- * English content on an app whose root language is French, hence `lang="en"` here.
+ * The content is English, hence `lang="en"` here.
  */
 export function PageShell({ children }: { children: ReactNode }) {
   return (
@@ -19,14 +19,14 @@ export function PageShell({ children }: { children: ReactNode }) {
       <footer className="py-12 px-6 md:px-12 max-w-7xl mx-auto w-full border-x border-t border-b border-[#1111111f] flex flex-col md:flex-row justify-between items-center gap-8">
         <img src="/brand/selly-wordmark.png" alt="Selly" className="h-9 w-auto" />
         <div className="flex gap-8 pv-sans text-[10px] uppercase tracking-widest text-black/50">
-          <Link href="/tarifs" className="hover:text-[#173B32] transition-colors">
+          <Link href="/pricing" className="hover:text-[#173B32] transition-colors">
             Pricing
           </Link>
-          <Link href="/app/login" className="hover:text-[#173B32] transition-colors">
+          <Link href="/app/signup" className="hover:text-[#173B32] transition-colors">
             Get started
           </Link>
-          <Link href="/aide/payer-en-bitcoin" className="hover:text-[#173B32] transition-colors">
-            Get bitcoin
+          <Link href="/help/payments" className="hover:text-[#173B32] transition-colors">
+            How payment works
           </Link>
           <a href="mailto:hello@selly.app" className="hover:text-[#173B32] transition-colors">
             Contact

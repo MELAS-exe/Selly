@@ -7,13 +7,13 @@ import { AskSelly } from '@/components/chat/ask-selly';
 import { PhotoZoom } from '@/components/storefront/photo-viewer';
 import { Visual } from '@/components/storefront/visual';
 import { getProduct, getStore } from '@/lib/core';
-import { formatMoney, moneyIn } from '@/lib/format';
+import { formatMoney, messageLink, moneyIn } from '@/lib/format';
 
 import { langOf, translator } from '@/lib/i18n';
 
 type Params = { params: Promise<{ slug: string; product: string }> };
 
-// OpenGraph tags so a link pasted in WhatsApp shows the photo, the name and the price (architecture.md 3.4).
+// OpenGraph tags so a link pasted in a chat shows the photo, the name and the price (architecture.md 3.4).
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug, product: p } = await params;
   const { store, preview } = await getStore(slug);
@@ -113,7 +113,9 @@ export default async function ProductPage({ params }: Params) {
           <h1 className="sf-serif text-[2.75rem] leading-[1] tracking-[-0.01em] sm:text-[3.5rem]">
             {product.title}
           </h1>
-          <p className="sf-figure mt-4 text-[2rem] leading-none">{money(product.price)}</p>
+          <p className="sf-figure mt-4 text-[2rem] leading-none">
+            {money(product.price.amount, product.price.currency)}
+          </p>
           <p className="mt-3">
             <Availability value={product.availability} lang={lang} />
           </p>
@@ -138,7 +140,7 @@ export default async function ProductPage({ params }: Params) {
               <AskSelly
                 slug={slug}
                 storeName={store.display_name}
-                whatsappLink={store.whatsapp_link}
+                contactLink={messageLink(store.contact_phone_e164)}
                 productId={product.id}
                 productTitle={product.title}
                 variant="inline"
@@ -148,7 +150,10 @@ export default async function ProductPage({ params }: Params) {
 
           <ul className="mt-8 grid gap-3 border-t border-d-hairline pt-6 text-[0.9375rem] text-d-ink-soft">
             <li>
-              {t('Paiement en bitcoin, directement à', 'Paid in bitcoin, straight to')}{' '}
+              {t(
+                'Paiement sécurisé par Stripe, directement à',
+                'Secure payment by Stripe, straight to',
+              )}{' '}
               {store.display_name}.
             </li>
             {store.delivery.pickup.available && (

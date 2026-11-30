@@ -107,7 +107,7 @@ describe.each(stores)('%s store', (_name, make) => {
           type: 'product',
           product_id: 'p',
           title: 't',
-          price: { amount: 1, currency: 'XOF' },
+          price: { amount: 1, currency: 'USD' },
           image_url: null,
           url: 'u',
         },

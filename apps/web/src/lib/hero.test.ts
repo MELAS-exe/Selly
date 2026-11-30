@@ -3,11 +3,8 @@ import { heroCopy, splitTitle } from './hero';
 
 describe('splitTitle', () => {
   it('puts what follows the first comma, or line break, in the accent part', () => {
-    expect(splitTitle('Des belles choses, tout près de vous.')).toEqual([
-      'Des belles choses,',
-      'tout près de vous.',
-    ]);
-    expect(splitTitle('Le wax\nde Dakar')).toEqual(['Le wax', 'de Dakar']);
+    expect(splitTitle('Lovely things, close to you.')).toEqual(['Lovely things,', 'close to you.']);
+    expect(splitTitle('Hand-made\nin Lisbon')).toEqual(['Hand-made', 'in Lisbon']);
     expect(splitTitle('Voom')).toEqual(['Voom', '']);
     expect(splitTitle('Voom,')).toEqual(['Voom,', '']);
   });
@@ -16,13 +13,21 @@ describe('splitTitle', () => {
 describe('heroCopy', () => {
   it('uses the vendor words and the defaults for empty lines', () => {
     expect(heroCopy('Voom', null)).toEqual({
-      eyebrow: 'Bienvenue chez Voom',
-      title: ['Des belles choses,', 'tout près de vous.'],
-      text: 'Choisissez, posez vos questions à Selly, et payez en bitcoin, directement à Voom.',
-      cta: 'Voir la sélection',
+      eyebrow: 'Welcome to Voom',
+      title: ['Lovely things,', 'close to you.'],
+      text: 'Browse, ask Selly your questions, and pay securely by card at Voom.',
+      cta: 'See the selection',
     });
     expect(
-      heroCopy('Voom', { eyebrow: 'Nouveautés', title: 'Du style', text: '  ', cta: 'Acheter' }),
-    ).toMatchObject({ eyebrow: 'Nouveautés', title: ['Du style', ''], cta: 'Acheter' });
+      heroCopy('Voom', { eyebrow: 'New in', title: 'Some style', text: '  ', cta: 'Shop' }),
+    ).toMatchObject({ eyebrow: 'New in', title: ['Some style', ''], cta: 'Shop' });
+  });
+
+  it('has French defaults for a French shop', () => {
+    expect(heroCopy('Voom', null, 'fr')).toMatchObject({
+      eyebrow: 'Bienvenue chez Voom',
+      title: ['Des belles choses,', 'tout près de vous.'],
+      cta: 'Voir la sélection',
+    });
   });
 });

@@ -6,8 +6,9 @@
 
 import { useState } from 'react';
 import type { ChatCard } from '@/lib/chat-types';
+import { useT } from '../lang';
 import { newKey, useDashboard, useResource } from './data';
-import { fmtXof, formatOptions } from './format';
+import { fmtMoney, formatOptions } from './format';
 import { Package, Search, X } from './icons';
 import type { Category, ConversationSummary, Page, VendorProduct } from './types';
 import { Modal } from './ui';
@@ -17,6 +18,7 @@ const useActiveProducts = () =>
 
 /** Cards in a thread bubble, as the customer sees them: products with price, the order with its state. */
 export function ThreadCards({ cards }: { cards: ChatCard[] }) {
+  const t = useT();
   if (cards.length === 0) return null;
   return (
     <div className="thread-cards">
@@ -24,7 +26,7 @@ export function ThreadCards({ cards }: { cards: ChatCard[] }) {
         c.type === 'cart' ? (
           <div key="cart" className="thread-card">
             <span>
-              <b>Panier proposé</b>
+              <b>{t('Panier proposé', 'Suggested cart')}</b>
               {c.lines.map((l) => `${l.title} ${formatOptions(l.options)}`.trim()).join(', ')}
             </span>
           </div>
@@ -39,7 +41,7 @@ export function ThreadCards({ cards }: { cards: ChatCard[] }) {
             {c.image_url ? <img src={c.image_url} alt="" /> : <Package size={18} />}
             <span>
               <b>{c.title}</b>
-              {fmtXof(c.price.amount)}
+              {fmtMoney(c.price)}
             </span>
           </a>
         ) : (
@@ -51,8 +53,11 @@ export function ThreadCards({ cards }: { cards: ChatCard[] }) {
             rel="noreferrer"
           >
             <span>
-              <b>Commande {c.number}</b>
-              {fmtXof(c.total.amount)} · {c.status === 'paid' ? 'payée' : 'à payer'}
+              <b>
+                {t('Commande', 'Order')} {c.number}
+              </b>
+              {fmtMoney(c.total)} ·{' '}
+              {c.status === 'paid' ? t('payée', 'paid') : t('à payer', 'to pay')}
             </span>
           </a>
         ),
@@ -63,6 +68,7 @@ export function ThreadCards({ cards }: { cards: ChatCard[] }) {
 
 /** Search, categories and stock, over the shop's active products: the list both tools pick from. */
 function ProductPicker({ render }: { render: (p: VendorProduct) => React.ReactNode }) {
+  const t = useT();
   const products = useActiveProducts();
   const categories = useResource<{ data: Category[] }>('/vendors/me/categories');
   const [q, setQ] = useState('');
@@ -84,11 +90,11 @@ function ProductPicker({ render }: { render: (p: VendorProduct) => React.ReactNo
           className="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Chercher un produit…"
-          aria-label="Chercher un produit"
+          placeholder={t('Chercher un produit…', 'Search for a product…')}
+          aria-label={t('Chercher un produit', 'Search for a product')}
         />
       </label>
-      <div className="picker-filters" role="group" aria-label="Filtres">
+      <div className="picker-filters" role="group" aria-label={t('Filtres', 'Filters')}>
         {cats.length > 0 && (
           <>
             <button
@@ -97,7 +103,7 @@ function ProductPicker({ render }: { render: (p: VendorProduct) => React.ReactNo
               aria-pressed={category === ''}
               onClick={() => setCategory('')}
             >
-              Tout
+              {t('Tout', 'All')}
             </button>
             {cats.map((c) => (
               <button
@@ -118,16 +124,16 @@ function ProductPicker({ render }: { render: (p: VendorProduct) => React.ReactNo
           aria-pressed={inStock}
           onClick={() => setInStock((v) => !v)}
         >
-          En stock
+          {t('En stock', 'In stock')}
         </button>
       </div>
       <div className="pick-list">
         {list.map((p) => (
           <div key={p.id}>{render(p)}</div>
         ))}
-        {!products.data && <p className="form-hint">Chargement…</p>}
+        {!products.data && <p className="form-hint">{t('Chargement…', 'Loading…')}</p>}
         {products.data && list.length === 0 && (
-          <p className="form-hint">Aucun produit ne correspond.</p>
+          <p className="form-hint">{t('Aucun produit ne correspond.', 'No product matches.')}</p>
         )}
       </div>
     </div>
@@ -137,12 +143,13 @@ function ProductPicker({ render }: { render: (p: VendorProduct) => React.ReactNo
 const stockOf = (p: VendorProduct) => p.variants.reduce((n, v) => n + Math.max(0, v.available), 0);
 
 function ProductLine({ p }: { p: VendorProduct }) {
+  const t = useT();
   return (
     <>
       {p.images[0] ? <img src={p.images[0].url} alt="" /> : <Package size={18} />}
       <span>
         <b>{p.title}</b>
-        {fmtXof(p.price.amount)} · {stockOf(p)} en stock
+        {fmtMoney(p.price)} · {stockOf(p)} {t('en stock', 'in stock')}
       </span>
     </>
   );
@@ -156,6 +163,7 @@ export function ShowProducts({
   chat: ConversationSummary;
   onClose: () => void;
 }) {
+  const t = useT();
   const { mutate } = useDashboard();
   const [picked, setPicked] = useState<string[]>([]);
   const [text, setText] = useState('');
@@ -174,7 +182,9 @@ export function ShowProducts({
             ...(text.trim() ? { text: text.trim() } : {}),
           },
         },
-        picked.length > 1 ? 'Produits envoyés au client.' : 'Produit envoyé au client.',
+        picked.length > 1
+          ? t('Produits envoyés au client.', 'Products sent to the customer.')
+          : t('Produit envoyé au client.', 'Product sent to the customer.'),
       );
       onClose();
     } catch {
@@ -183,9 +193,12 @@ export function ShowProducts({
   }
 
   return (
-    <Modal title="Montrer des produits" onClose={onClose}>
+    <Modal title={t('Montrer des produits', 'Show products')} onClose={onClose}>
       <p className="modal-copy">
-        Le client les voit en fiches, avec photo, prix et lien. Trois au plus.
+        {t(
+          'Le client les voit en fiches, avec photo, prix et lien. Trois au plus.',
+          'The customer sees them as cards, with photo, price and link. Three at most.',
+        )}
       </p>
       <ProductPicker
         render={(p) => {
@@ -206,7 +219,7 @@ export function ShowProducts({
         }}
       />
       <label className="form-label" htmlFor="sp-text">
-        Un mot, facultatif
+        {t('Un mot, facultatif', 'A note, optional')}
       </label>
       <input
         id="sp-text"
@@ -214,11 +227,11 @@ export function ShowProducts({
         maxLength={1000}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="Voici ce que j’ai en ce moment"
+        placeholder={t('Voici ce que j’ai en ce moment', 'Here is what I have right now')}
       />
       <div className="modal-actions">
         <button type="button" className="button" onClick={onClose}>
-          Annuler
+          {t('Annuler', 'Cancel')}
         </button>
         <button
           type="button"
@@ -226,7 +239,7 @@ export function ShowProducts({
           disabled={busy || picked.length === 0}
           onClick={send}
         >
-          Envoyer ({picked.length})
+          {t('Envoyer', 'Send')} ({picked.length})
         </button>
       </div>
     </Modal>
@@ -243,6 +256,7 @@ interface Pick {
  * chooses the quantities, the delivery and their details there, then pays: the vendor only picks what and which size.
  */
 export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onClose: () => void }) {
+  const t = useT();
   const { mutate } = useDashboard();
   const [picks, setPicks] = useState<Pick[]>([]);
   const [text, setText] = useState('');
@@ -270,7 +284,10 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
             ...(text.trim() ? { text: text.trim() } : {}),
           },
         },
-        'Panier envoyé : le client choisit les quantités et la livraison, puis paie.',
+        t(
+          'Panier envoyé : le client choisit les quantités et la livraison, puis paie.',
+          'Cart sent: the customer picks quantities and delivery, then pays.',
+        ),
       );
       onClose();
     } catch {
@@ -279,10 +296,12 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
   }
 
   return (
-    <Modal title="Proposer un panier" onClose={onClose}>
+    <Modal title={t('Proposer un panier', 'Suggest a cart')} onClose={onClose}>
       <p className="modal-copy">
-        Choisissez les articles et leur taille. Le client reçoit le panier dans la discussion,
-        choisit les quantités et la livraison, donne ses coordonnées, puis paie.
+        {t(
+          'Choisissez les articles et leur taille. Le client reçoit le panier dans la discussion, choisit les quantités et la livraison, donne ses coordonnées, puis paie.',
+          'Pick the items and their size. The customer receives the cart in the conversation, chooses quantities and delivery, enters their details, then pays.',
+        )}
       </p>
       <ProductPicker
         render={(p) => {
@@ -292,7 +311,7 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
               {single ? (
                 <input
                   type="checkbox"
-                  aria-label={`Ajouter ${p.title}`}
+                  aria-label={t(`Ajouter ${p.title}`, `Add ${p.title}`)}
                   checked={has(single.id)}
                   disabled={single.available <= 0 && !has(single.id)}
                   onChange={() => toggle(p, single.id)}
@@ -302,7 +321,11 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
               )}
               <ProductLine p={p} />
               {!single && (
-                <div className="variant-chips" role="group" aria-label={`Tailles de ${p.title}`}>
+                <div
+                  className="variant-chips"
+                  role="group"
+                  aria-label={t(`Tailles de ${p.title}`, `Sizes of ${p.title}`)}
+                >
                   {p.variants.map((v) => (
                     <button
                       key={v.id}
@@ -312,7 +335,7 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
                       disabled={v.available <= 0 && !has(v.id)}
                       onClick={() => toggle(p, v.id)}
                     >
-                      {formatOptions(v.options) || 'Unique'}
+                      {formatOptions(v.options) || t('Unique', 'Single')}
                     </button>
                   ))}
                 </div>
@@ -333,7 +356,7 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
                 <button
                   type="button"
                   className="button small ghost"
-                  aria-label={`Retirer ${x.product.title}`}
+                  aria-label={t(`Retirer ${x.product.title}`, `Remove ${x.product.title}`)}
                   onClick={() => toggle(x.product, x.variant_id)}
                 >
                   <X size={12} />
@@ -344,7 +367,7 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
         </div>
       )}
       <label className="form-label" htmlFor="pc-text">
-        Un mot, facultatif
+        {t('Un mot, facultatif', 'A note, optional')}
       </label>
       <input
         id="pc-text"
@@ -352,11 +375,11 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
         maxLength={1000}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="Comme convenu, voici votre panier"
+        placeholder={t('Comme convenu, voici votre panier', 'As agreed, here is your cart')}
       />
       <div className="modal-actions">
         <button type="button" className="button" onClick={onClose}>
-          Annuler
+          {t('Annuler', 'Cancel')}
         </button>
         <button
           type="button"
@@ -364,7 +387,7 @@ export function ProposeCart({ chat, onClose }: { chat: ConversationSummary; onCl
           disabled={busy || picks.length === 0}
           onClick={send}
         >
-          Envoyer le panier ({picks.length})
+          {t('Envoyer le panier', 'Send the cart')} ({picks.length})
         </button>
       </div>
     </Modal>

@@ -19,13 +19,13 @@ const EXAMPLES = {
     'Combien de commandes cette semaine ?',
     'Quelles commandes dois-je expédier ?',
     'Quels produits sont presque épuisés ?',
-    'Passe le sac Niani à 27 000',
+    'Passe le tote en lin à 24,00',
   ],
   en: [
     'How many orders this week?',
     'Which orders should I ship?',
     'Which products are almost sold out?',
-    'Put the Kumba bag at 40,000',
+    'Set the linen tote to 24.00',
   ],
 };
 const MAX_PHOTOS = 6;
@@ -316,7 +316,7 @@ function Panel({
           <div className="selly-attach">
             {photos.map((p, i) => (
               <span key={p.url} className="photo-pick">
-                <img src={p.url} alt={`Photo ${i + 1}`} />
+                <img src={p.url} alt={`${t('Photo', 'Photo')} ${i + 1}`} />
                 <button
                   type="button"
                   aria-label={t(`Retirer la photo ${i + 1}`, `Remove photo ${i + 1}`)}
@@ -328,8 +328,8 @@ function Panel({
             ))}
             <p className="form-hint">
               {t(
-                'Ajoutez une phrase : prix, tailles, quantités (« 5 paires du 40 au 44 à 20 000 »).',
-                'Add a sentence: price, sizes, quantities (“2 pairs each, sizes 40 to 44, at 20,000”).',
+                'Ajoutez une phrase : prix, tailles, quantités (« 5 pièces de chaque taille, du S au XL, à 29,00 »).',
+                'Add a sentence: price, sizes, quantities (“5 of each size, S to XL, at 29.00”).',
               )}
             </p>
           </div>
@@ -366,8 +366,8 @@ function Panel({
             placeholder={
               photos.length
                 ? t(
-                    'Ex. 5 paires du 40 au 44 à 20 000',
-                    'E.g. 2 pairs each, sizes 40 to 44, at 20,000',
+                    'Ex. 5 pièces de chaque taille, du S au XL, à 29,00',
+                    'E.g. 5 of each size, S to XL, at 29.00',
                   )
                 : t('Demandez ou commandez…', 'Ask or give an order…')
             }

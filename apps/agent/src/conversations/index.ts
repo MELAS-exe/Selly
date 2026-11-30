@@ -9,6 +9,7 @@ import type {
 } from '../channels/types';
 import type { EventHub } from '../chat/hub';
 import type { Card, QuickReply } from '../core/types';
+import { langOfLocale, pick } from '../i18n';
 import type {
   AgentStore,
   Conversation,
@@ -67,12 +68,21 @@ export function toChatMessage(m: StoredMessage): ChatMessageView {
   };
 }
 
-/** Author labels the customer sees, in the shop's language (vendor locale "en": English). */
-const english = (locale?: string) => !!locale?.toLowerCase().startsWith('en');
+/** Author labels the customer sees, in the shop's language (English unless the locale is French, Spanish or Portuguese). */
 export const assistantLabel = (shopName: string, locale?: string) =>
-  english(locale) ? `${shopName}’s assistant` : `Assistant de ${shopName}`;
+  pick(langOfLocale(locale), {
+    en: `${shopName}’s assistant`,
+    fr: `Assistant de ${shopName}`,
+    es: `Asistente de ${shopName}`,
+    pt: `Assistente de ${shopName}`,
+  });
 export const vendorLabel = (shopName: string, locale?: string) =>
-  english(locale) ? `${shopName} (seller)` : `${shopName} (vendeur)`;
+  pick(langOfLocale(locale), {
+    en: `${shopName} (seller)`,
+    fr: `${shopName} (vendeur)`,
+    es: `${shopName} (vendedor)`,
+    pt: `${shopName} (vendedor)`,
+  });
 
 export class ConversationService {
   constructor(

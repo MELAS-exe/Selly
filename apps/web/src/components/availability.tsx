@@ -9,7 +9,7 @@ const tone: Record<A, string> = {
 };
 
 /** Stock in words, never a raw count: core only gives exact numbers to the agent. */
-export function Availability({ value, lang = 'fr' }: { value: A; lang?: Lang }) {
+export function Availability({ value, lang = 'en' }: { value: A; lang?: Lang }) {
   return (
     <span className={`inline-flex items-center gap-1.5 font-medium ${tone[value]}`}>
       {value === 'low' && (

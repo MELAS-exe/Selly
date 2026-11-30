@@ -17,5 +17,5 @@ export const useLang = (): Lang => useContext(LangContext);
 /** t('French', 'English') in the shop's language. */
 export const useT = (): T => translator(useContext(LangContext));
 
-/** { money, sats } formatters in the shop's language. */
+/** { money(amount, currency) } in the shop's language. The currency is always passed in. */
 export const useMoney = () => moneyIn(useContext(LangContext));

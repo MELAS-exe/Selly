@@ -1,9 +1,10 @@
 // Shapes of the internal core API used by the agent (docs/api.json, tag "Internal").
 // Hand-written until packages/contracts generates typed clients (architecture.md section 5.4).
 
+/** Integer minor units plus an ISO 4217 code (design.md section 2): 1250 USD is $12.50. */
 export interface Money {
   amount: number;
-  currency: 'XOF' | 'SAT';
+  currency: string;
 }
 export type Options = Record<string, string>;
 export type OrderStatus = 'pending_payment' | 'paid' | 'fulfilled' | 'cancelled' | 'expired';
@@ -22,7 +23,6 @@ export interface OrderCard {
   number: string;
   status: OrderStatus;
   total: Money;
-  total_sat: number;
   checkout_url: string;
   expires_at: string | null;
 }
@@ -62,7 +62,8 @@ export interface AgentProfile {
   display_name: string;
   slug: string;
   locale: string;
-  pricing_currency: 'XOF' | 'SAT';
+  /** ISO 4217 code of the shop's prices (vendors.currency). */
+  currency: string;
   tone: 'friendly' | 'formal';
   negotiation: { mode: 'fixed' | 'allow'; max_discount_pct: number };
   delivery: {
@@ -71,9 +72,9 @@ export interface AgentProfile {
   };
   hours: { days: string; open: string; close: string }[];
   policies: { returns: string; payment: string };
-  whatsapp_link: string | null;
+  /** The shop's contact phone, E.164 (vendors.contact_phone_e164). The only number a reply may show. */
+  contact_phone_e164: string | null;
   store_url: string;
-  languages: ('fr' | 'wo' | 'en')[];
 }
 
 export interface Entitlements {
@@ -82,7 +83,7 @@ export interface Entitlements {
   plan_id: PlanId | null;
   subscription_status: 'trialing' | 'active' | 'grace' | 'suspended' | null;
   agent_enabled: boolean;
-  features: { voice_notes: boolean; nostr_dm_alerts: boolean };
+  features: { voice_notes: boolean; email_alerts: boolean };
   limits: { products: number; agent_turns_per_month: number; drafts_per_month: number };
   usage: { products: number; agent_turns: number; drafts: number; month: string };
   valid_for_seconds: number;
@@ -106,7 +107,8 @@ export interface SearchQuery {
   q?: string;
   size?: string;
   color?: string;
-  max_price_xof?: number;
+  /** Highest price, in minor units of the shop's currency. */
+  max_price?: number;
   limit?: number;
 }
 export interface SearchResult {
@@ -187,7 +189,6 @@ export interface OrderCreated {
   number: string;
   checkout_url: string;
   total: Money;
-  total_sat: number;
   expires_at: string;
 }
 export interface OrderStatusView {
@@ -210,7 +211,8 @@ export interface OrderList {
 export interface Metrics {
   period: 'today' | '7d' | '30d';
   orders: { created: number; paid: number; fulfilled: number; pending: number; expired: number };
-  revenue: { xof: number; sat: number };
+  /** Paid revenue in minor units of the shop's currency. */
+  revenue: Money;
   low_stock: { variant_id: string; title: string; options: Options; available: number }[];
   chats_waiting: number;
   agent_turns: number;
@@ -301,7 +303,8 @@ export interface NotificationRequest {
 export interface IntrospectResponse {
   valid: boolean;
   vendor_id: string | null;
-  pubkey: string | null;
+  account_id: string | null;
+  email: string | null;
   step_up_expires_at: string | null;
 }
 
@@ -318,8 +321,7 @@ export type CoreEventType =
   | 'order.cancelled'
   | 'order.fulfilled'
   | 'draft.requested'
-  | 'wallet.degraded'
-  | 'wallet.restored'
+  | 'payouts.updated'
   | 'stock.low'
   | 'entitlements.changed';
 

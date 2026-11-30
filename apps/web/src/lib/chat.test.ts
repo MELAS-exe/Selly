@@ -28,7 +28,7 @@ const session = (over: Partial<ChatSession> = {}): ChatSession => ({
   session_token: 'tok_abc',
   conversation_id: 'conv-1',
   expires_at: new Date(Date.now() + 86_400_000).toISOString(),
-  store: { slug: 'awa-style', display_name: 'Awa Style' },
+  store: { slug: 'maple-and-co', display_name: 'Maple & Co' },
   disclosure: 'Assistant automatique.',
   features: { voice_notes: false },
   messages: [],
@@ -61,23 +61,23 @@ describe('ensureSession', () => {
       vi.fn(async () => new Response(JSON.stringify(created), { status: 201 })),
     );
 
-    const { session: s, resumed } = await ensureSession('awa-style');
+    const { session: s, resumed } = await ensureSession('maple-and-co');
     expect(resumed).toBe(false);
     expect(s.session_token).toBe('tok_abc');
-    expect(JSON.parse(localStorage.getItem('selly:chat:awa-style') ?? '{}').session_token).toBe(
+    expect(JSON.parse(localStorage.getItem('selly:chat:maple-and-co') ?? '{}').session_token).toBe(
       'tok_abc',
     );
   });
 
   it('resumes a stored, unexpired session instead of creating a new one', async () => {
     localStorage.setItem(
-      'selly:chat:awa-style',
+      'selly:chat:maple-and-co',
       JSON.stringify({
         session_token: 'tok_old',
         conversation_id: 'conv-old',
         expires_at: new Date(Date.now() + 86_400_000).toISOString(),
-        store: { slug: 'awa-style', display_name: 'Awa Style' },
-        disclosure: 'Assistant automatique de Awa Style.',
+        store: { slug: 'maple-and-co', display_name: 'Maple & Co' },
+        disclosure: 'Assistant automatique de Maple & Co.',
         features: { voice_notes: false },
       }),
     );
@@ -100,11 +100,11 @@ describe('ensureSession', () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: history })));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { session: s, resumed } = await ensureSession('awa-style');
+    const { session: s, resumed } = await ensureSession('maple-and-co');
     expect(resumed).toBe(true);
     expect(s.session_token).toBe('tok_old');
-    expect(s.store.display_name).toBe('Awa Style');
-    expect(s.disclosure).toBe('Assistant automatique de Awa Style.');
+    expect(s.store.display_name).toBe('Maple & Co');
+    expect(s.disclosure).toBe('Assistant automatique de Maple & Co.');
     expect(s.messages).toEqual(history);
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining('/api/v1/chat/messages'),
@@ -114,12 +114,12 @@ describe('ensureSession', () => {
 
   it('starts a new session when the stored one has expired', async () => {
     localStorage.setItem(
-      'selly:chat:awa-style',
+      'selly:chat:maple-and-co',
       JSON.stringify({
         session_token: 'tok_expired',
         conversation_id: 'conv-old',
         expires_at: new Date(Date.now() - 1000).toISOString(),
-        store: { slug: 'awa-style', display_name: 'Awa Style' },
+        store: { slug: 'maple-and-co', display_name: 'Maple & Co' },
         disclosure: 'Assistant automatique.',
         features: { voice_notes: false },
       }),
@@ -131,19 +131,19 @@ describe('ensureSession', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    const { session: s, resumed } = await ensureSession('awa-style');
+    const { session: s, resumed } = await ensureSession('maple-and-co');
     expect(resumed).toBe(false);
     expect(s.session_token).toBe('tok_new');
   });
 
   it('starts a new session when the server no longer recognises the stored token', async () => {
     localStorage.setItem(
-      'selly:chat:awa-style',
+      'selly:chat:maple-and-co',
       JSON.stringify({
         session_token: 'tok_revoked',
         conversation_id: 'conv-old',
         expires_at: new Date(Date.now() + 86_400_000).toISOString(),
-        store: { slug: 'awa-style', display_name: 'Awa Style' },
+        store: { slug: 'maple-and-co', display_name: 'Maple & Co' },
         disclosure: 'Assistant automatique.',
         features: { voice_notes: false },
       }),
@@ -157,7 +157,7 @@ describe('ensureSession', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(created), { status: 201 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { session: s, resumed } = await ensureSession('awa-style');
+    const { session: s, resumed } = await ensureSession('maple-and-co');
     expect(resumed).toBe(false);
     expect(s.session_token).toBe('tok_new');
   });

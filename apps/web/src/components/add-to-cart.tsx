@@ -10,7 +10,7 @@ import { flyToCart } from './motion/fly-to-cart';
 import { durationToken } from './motion/tokens';
 import { openCart } from './storefront/cart-drawer';
 
-/** Brings the confirmation into view once it has opened, if the add button sat at the bottom. */
+/** Brings the confirmation into view once it has opened, if the add button was at the bottom. */
 function revealStatus(el: HTMLDivElement | null) {
   if (!el) return;
   const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -278,7 +278,7 @@ export function AddToCart({ slug, product }: { slug: string; product: ProductDet
             .toLowerCase()}`
         ) : (
           <span key={adds} className={adds > 0 ? 'swap-in' : undefined}>
-            {`${t('Ajouter au panier', 'Add to cart')}, ${money({ amount: (variant?.price.amount ?? 0) * quantity, currency: variant?.price.currency ?? 'XOF' })}`}
+            {`${t('Ajouter au panier', 'Add to cart')}, ${variant ? money(variant.price.amount * quantity, variant.price.currency) : ''}`}
           </span>
         )}
       </button>

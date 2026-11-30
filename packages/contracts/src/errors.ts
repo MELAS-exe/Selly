@@ -44,4 +44,3 @@ export const ProblemSchema = z.object({
   trace_id: z.string().optional(),
 });
 export type Problem = z.infer<typeof ProblemSchema>;
-

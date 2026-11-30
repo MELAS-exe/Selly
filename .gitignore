@@ -10,7 +10,5 @@ coverage/
 .DS_Store
 *.log
 
-# Keys of the local fake wallets (pnpm dev:testwallet)
-.testwallet.json
-# Local leftovers of the demo shop (apps/core/scripts/demo-shop.mts): candidate photos, sign-in notes
+# Local leftovers of the demo shop (apps/core/scripts/demo-shop.mts)
 .demo-shop/

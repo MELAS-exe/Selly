@@ -14,14 +14,14 @@ import { ChatPanel } from './chat-panel';
 export function AskSelly({
   slug,
   storeName,
-  whatsappLink,
+  contactLink,
   productId,
   productTitle,
   variant = 'floating',
 }: {
   slug: string;
   storeName: string;
-  whatsappLink: string | null;
+  contactLink: string | null;
   productId?: string;
   productTitle?: string;
   variant?: 'floating' | 'inline';
@@ -87,7 +87,7 @@ export function AskSelly({
         <ChatPanel
           slug={slug}
           storeName={storeName}
-          whatsappLink={whatsappLink}
+          contactLink={contactLink}
           productId={about.productId}
           productTitle={about.productTitle}
           onClose={() => setOpen(false)}

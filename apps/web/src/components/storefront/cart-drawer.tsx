@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import { type CartLine, countItems, readCart, setQuantity, writeCart } from '@/lib/cart';
 import { formatOptions } from '@/lib/format';
 import type { StorePublic } from '@/lib/types';
-import { useMoney, useT } from '../lang';
+import { useLang, useMoney, useT } from '../lang';
 import { durationToken, motionToken, prefersReducedMotion } from '../motion/tokens';
 import { CartCheckout } from './cart-checkout';
 import { ArrowRight, Minus, Plus, ShoppingBag, X } from './draft-icons';
@@ -29,6 +29,7 @@ export function CartDrawer({
 }) {
   const { money } = useMoney();
   const t = useT();
+  const lang = useLang();
   const [lines, setLines] = useState<CartLine[]>([]);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<'cart' | 'checkout'>('cart');
@@ -37,7 +38,8 @@ export function CartDrawer({
   const opener = useRef<HTMLButtonElement>(null);
   const count = countItems(lines);
   const subtotal = lines.reduce((s, l) => s + l.unit_price.amount * l.quantity, 0);
-  const currency = lines[0]?.unit_price.currency ?? 'XOF';
+  // One shop, one currency: a cart's lines all carry the shop's.
+  const currency = lines[0]?.unit_price.currency;
 
   useEffect(() => {
     const sync = () => setLines(readCart(slug));
@@ -99,7 +101,10 @@ export function CartDrawer({
         }}
         aria-label={
           count > 0
-            ? `Ouvrir le panier, ${count} article${count > 1 ? 's' : ''}`
+            ? t(
+                `Ouvrir le panier, ${count} article${count > 1 ? 's' : ''}`,
+                `Open the cart, ${count} item${count > 1 ? 's' : ''}`,
+              )
             : t('Ouvrir le panier', 'Open the cart')
         }
       >
@@ -190,13 +195,15 @@ export function CartDrawer({
                             {l.title}
                           </a>
                           {Object.keys(l.options).length > 0 && (
-                            <p className="text-d-ink-soft">{formatOptions(l.options)}</p>
+                            <p className="text-d-ink-soft">{formatOptions(l.options, lang)}</p>
                           )}
-                          <p className="sf-figure text-lg">{money(l.unit_price)}</p>
+                          <p className="sf-figure text-lg">
+                            {money(l.unit_price.amount, l.unit_price.currency)}
+                          </p>
                           <div className="mt-2 flex w-fit items-center border border-d-hairline">
                             <button
                               type="button"
-                              aria-label={`Retirer un ${l.title}`}
+                              aria-label={t(`Retirer un ${l.title}`, `Remove one ${l.title}`)}
                               onClick={() => change(l, l.quantity - 1)}
                               className="grid size-11 place-items-center"
                             >
@@ -207,7 +214,7 @@ export function CartDrawer({
                             </span>
                             <button
                               type="button"
-                              aria-label={`Ajouter un ${l.title}`}
+                              aria-label={t(`Ajouter un ${l.title}`, `Add one ${l.title}`)}
                               onClick={() => change(l, l.quantity + 1)}
                               disabled={l.quantity >= 50}
                               className="grid size-11 place-items-center disabled:opacity-35"
@@ -218,7 +225,10 @@ export function CartDrawer({
                         </div>
                         <button
                           type="button"
-                          aria-label={`Retirer ${l.title} du panier`}
+                          aria-label={t(
+                            `Retirer ${l.title} du panier`,
+                            `Remove ${l.title} from the cart`,
+                          )}
                           onClick={() => change(l, 0)}
                           className="grid size-11 place-items-center self-start text-d-ink-soft hover:text-d-alert"
                         >
@@ -229,16 +239,16 @@ export function CartDrawer({
                   </ul>
                   <div className="border-t border-d-hairline p-5">
                     <div className="flex items-baseline justify-between">
-                      <span className="text-d-ink-soft">Sous-total</span>
+                      <span className="text-d-ink-soft">{t('Sous-total', 'Subtotal')}</span>
                       <span className="sf-figure text-3xl">
-                        {money({ amount: subtotal, currency })}
+                        {currency ? money(subtotal, currency) : null}
                       </span>
                     </div>
                     <p className="mt-2 text-[0.9375rem] text-d-ink-soft">
                       {ordersOpen
                         ? t(
-                            'La livraison et le montant en sats sont calculés à l’étape suivante.',
-                            'Delivery and the amount in sats are worked out at the next step.',
+                            'La livraison et le total exact sont calculés à l’étape suivante.',
+                            'Delivery and the exact total are worked out at the next step.',
                           )
                         : t(
                             'Aperçu : la boutique prendra des commandes une fois publiée.',
@@ -251,7 +261,7 @@ export function CartDrawer({
                       onClick={() => setStep('checkout')}
                       className="sf-btn sf-btn-primary mt-4 w-full disabled:opacity-40"
                     >
-                      Commander <ArrowRight size={16} />
+                      {t('Commander', 'Check out')} <ArrowRight size={16} />
                     </button>
                   </div>
                 </>

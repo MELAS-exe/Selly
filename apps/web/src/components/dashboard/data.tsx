@@ -18,6 +18,7 @@ import {
 } from 'react';
 import { ApiError, api } from '@/lib/browser-api';
 import { demoRequest } from './demo';
+import { t } from './format';
 import type { Upload, Vendor } from './types';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -56,75 +57,137 @@ export function useDashboard(): DashboardState {
   return v;
 }
 
-/** A sentence for the vendor, from a problem code (architecture.md 7.4). */
+/** A sentence for the vendor, from a problem code (design.md section 4). */
 export function errorText(err: unknown): string {
   if (err instanceof ApiError) {
     const { code, detail, status } = err.problem;
     const known: Record<string, string> = {
-      NETWORK: 'Pas de connexion. Vérifiez votre réseau et réessayez.',
-      NOT_FOUND: 'Introuvable : cet élément a peut-être été supprimé.',
-      RATE_LIMITED: 'Trop de requêtes, réessayez dans un instant.',
-      PAYMENT_UNAVAILABLE: 'Paiement momentanément indisponible. Réessayez dans un instant.',
-      PROVIDER_TIMEOUT: 'Le portefeuille ne répond pas. Est-il en ligne ?',
-      NWC_URI_INVALID: 'Ce lien de connexion n’est pas valide. Copiez-le à nouveau.',
-      NWC_PERMISSIONS_TOO_BROAD:
-        'Cette connexion peut dépenser vos fonds. Créez une connexion « réception seulement ».',
-      NWC_METHODS_MISSING: 'Ce portefeuille ne sait pas créer ou vérifier des factures.',
-      NWC_TIMEOUT: 'Votre portefeuille ne répond pas. Est-il en ligne ?',
-      NWC_WALLET_ERROR: 'Le portefeuille a refusé la demande.',
-      PLAN_LIMIT_REACHED: 'Limite de votre formule atteinte. Passez à la formule supérieure.',
-      STEP_UP_REQUIRED: 'Confirmez avec votre clé Nostr pour faire ce changement.',
+      NETWORK: t(
+        'Pas de connexion. Vérifiez votre réseau et réessayez.',
+        'No connection. Check your network and try again.',
+      ),
+      NOT_FOUND: t(
+        'Introuvable : cet élément a peut-être été supprimé.',
+        'Not found: it may have been deleted.',
+      ),
+      RATE_LIMITED: t(
+        'Trop de requêtes, réessayez dans un instant.',
+        'Too many requests. Try again in a moment.',
+      ),
+      PAYMENT_UNAVAILABLE: t(
+        'Paiement momentanément indisponible. Réessayez dans un instant.',
+        'Payments are briefly unavailable. Try again in a moment.',
+      ),
+      PROVIDER_TIMEOUT: t(
+        'Stripe ne répond pas. Réessayez dans un instant.',
+        'Stripe is not answering. Try again in a moment.',
+      ),
+      PLAN_LIMIT_REACHED: t(
+        'Limite de votre formule atteinte. Passez à la formule supérieure.',
+        'You have reached your plan’s limit. Move up to the next plan.',
+      ),
+      STEP_UP_REQUIRED: t(
+        'Confirmez votre mot de passe pour faire ce changement.',
+        'Confirm your password to make this change.',
+      ),
+      INVALID_CREDENTIALS: t('Mot de passe incorrect.', 'Incorrect password.'),
     };
-    // Core writes these in French and says what to do (a wallet without receiving capacity, a bad field): show them.
-    if ((code === 'VALIDATION_FAILED' || code.startsWith('NWC_')) && detail) return detail;
-    if (status === 409) return detail ?? 'Cette action vient d’être faite ailleurs. Rechargez.';
-    return known[code] ?? detail ?? 'Une erreur s’est produite. Réessayez.';
+    // Core says what is wrong with a field: show it.
+    if (code === 'VALIDATION_FAILED' && detail) return detail;
+    if (status === 409)
+      return (
+        detail ??
+        t(
+          'Cette action vient d’être faite ailleurs. Rechargez.',
+          'This was just done elsewhere. Reload.',
+        )
+      );
+    return (
+      known[code] ??
+      detail ??
+      t('Une erreur s’est produite. Réessayez.', 'Something went wrong. Try again.')
+    );
   }
-  return 'Une erreur s’est produite. Réessayez.';
+  return t('Une erreur s’est produite. Réessayez.', 'Something went wrong. Try again.');
 }
 
-/** Short lines for the bell, from core's stream (docs/api.json, GET /vendors/me/events). */
+/** Short lines for the bell, from core's stream (GET /vendors/me/events). */
 function noteFor(type: string, data: Record<string, unknown>): Omit<LiveNote, 'id' | 'at'> | null {
   const n = typeof data.number === 'string' ? ` ${data.number}` : '';
   const orderHref =
-    typeof data.order_id === 'string' ? `/app/commandes/${data.order_id}` : '/app/commandes';
+    typeof data.order_id === 'string' ? `/app/orders/${data.order_id}` : '/app/orders';
   const chatHref =
     typeof data.conversation_id === 'string'
-      ? `/app/discussions/${data.conversation_id}`
-      : '/app/discussions';
+      ? `/app/conversations/${data.conversation_id}`
+      : '/app/conversations';
   switch (type) {
     case 'order.created':
-      return { type, text: `Nouvelle commande${n}, en attente de paiement`, href: orderHref };
+      return {
+        type,
+        text: t(`Nouvelle commande${n}, en attente de paiement`, `New order${n}, awaiting payment`),
+        href: orderHref,
+      };
     case 'order.paid':
-      return { type, text: `Commande${n} payée : à expédier`, href: orderHref };
+      return {
+        type,
+        text: t(`Commande${n} payée : à expédier`, `Order${n} paid: ready to ship`),
+        href: orderHref,
+      };
     case 'order.expired':
-      return { type, text: `Commande${n} expirée sans paiement`, href: orderHref };
+      return {
+        type,
+        text: t(`Commande${n} expirée sans paiement`, `Order${n} expired unpaid`),
+        href: orderHref,
+      };
     case 'order.cancelled':
-      return { type, text: `Commande${n} annulée`, href: orderHref };
+      return { type, text: t(`Commande${n} annulée`, `Order${n} cancelled`), href: orderHref };
     case 'conversation.handoff':
-      return { type, text: 'Un client vous attend dans une discussion', href: chatHref };
+      return {
+        type,
+        text: t(
+          'Un client vous attend dans une discussion',
+          'A customer is waiting for you in a chat',
+        ),
+        href: chatHref,
+      };
     case 'conversation.new':
-      return { type, text: 'Nouvelle discussion sur votre boutique', href: chatHref };
+      return {
+        type,
+        text: t('Nouvelle discussion sur votre boutique', 'New chat in your shop'),
+        href: chatHref,
+      };
     case 'draft.ready':
       return {
         type,
         text:
           data.status === 'failed'
-            ? 'La photo n’a pas pu être lue. Réessayez.'
-            : 'Un brouillon photo est prêt à vérifier',
-        href: '/app/catalogue#brouillons',
+            ? t(
+                'La photo n’a pas pu être lue. Réessayez.',
+                'The photo could not be read. Try again.',
+              )
+            : t('Un brouillon photo est prêt à vérifier', 'A photo draft is ready to check'),
+        href: '/app/catalog#drafts',
       };
-    case 'wallet.degraded':
-      return { type, text: 'Votre portefeuille ne répond plus', href: '/app/portefeuille' };
-    case 'wallet.restored':
-      return { type, text: 'Votre portefeuille répond à nouveau', href: '/app/portefeuille' };
+    case 'payouts.updated':
+      return {
+        type,
+        text: t('Le statut de vos versements a changé', 'Your payouts status changed'),
+        href: '/app/payouts',
+      };
     case 'subscription.updated':
-      return { type, text: 'Votre abonnement a changé', href: '/app/abonnement' };
+      return {
+        type,
+        text: t('Votre abonnement a changé', 'Your subscription changed'),
+        href: '/app/billing',
+      };
     case 'usage.warning':
       return {
         type,
-        text: 'Vous approchez de la limite de votre formule',
-        href: '/app/abonnement',
+        text: t(
+          'Vous approchez de la limite de votre formule',
+          'You are close to your plan’s limit',
+        ),
+        href: '/app/billing',
       };
     default:
       return null;
@@ -137,16 +200,13 @@ const STREAM_EVENTS = [
   'order.expired',
   'order.cancelled',
   'order.fulfilled',
-  'wallet.degraded',
-  'wallet.restored',
-  'wallet.paired',
+  'payouts.updated',
   'conversation.handoff',
   'conversation.new',
   'usage.warning',
   'subscription.updated',
   'draft.ready',
 ];
-
 export function DashboardProvider({ demo, children }: { demo: boolean; children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -169,7 +229,12 @@ export function DashboardProvider({ demo, children }: { demo: boolean; children:
       try {
         return await api<T>(path, init);
       } catch (err) {
-        if (err instanceof ApiError && err.problem.status === 401) {
+        // A wrong password (step-up, password change) is a 401 too, but the session is fine.
+        if (
+          err instanceof ApiError &&
+          err.problem.status === 401 &&
+          err.problem.code !== 'INVALID_CREDENTIALS'
+        ) {
           router.replace(`/app/login?next=${encodeURIComponent(pathname)}`);
         }
         throw err;
@@ -220,7 +285,7 @@ export function DashboardProvider({ demo, children }: { demo: boolean; children:
       }
       refresh();
     };
-    for (const t of STREAM_EVENTS) es.addEventListener(t, onEvent);
+    for (const name of STREAM_EVENTS) es.addEventListener(name, onEvent);
     return () => es.close();
   }, [demo, refresh]);
 

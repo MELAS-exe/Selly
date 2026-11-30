@@ -10,13 +10,13 @@ describe('chat sessions', () => {
     const { res, body } = await openChat();
     expect(res.statusCode).toBe(201);
     expect(body.session_token).toMatch(/^ct_/);
-    expect(body.store).toEqual({ slug: 'awa-style', display_name: 'Awa Style' });
-    expect(body.disclosure).toContain('Assistant automatique de Awa Style');
+    expect(body.store).toEqual({ slug: 'maple-and-co', display_name: 'Maple & Co' });
+    expect(body.disclosure).toContain('Automatic assistant of Maple & Co');
     expect(body.features).toEqual({ voice_notes: true });
     expect(body.messages).toHaveLength(1);
     expect(body.messages[0]).toMatchObject({
       author: 'agent',
-      author_label: 'Assistant de Awa Style',
+      author_label: 'Maple & Co’s assistant',
       status: 'processed',
     });
     expect(body.messages[0].quick_replies.length).toBeGreaterThan(0);
@@ -51,7 +51,7 @@ describe('a customer turn', () => {
       () => [toolCall('search_products', { query: 'robe noire', size: '42' })],
       () => [
         say(
-          'Oui, la robe wax noire existe en 42, il en reste 2. Elle coûte 15 000 FCFA.\nBoutons: Commander | Autres tailles',
+          'Yes, the black wax dress comes in 42, 2 left. It costs $150.00.\nButtons: Order | Other sizes',
         ),
       ],
     );
@@ -67,14 +67,12 @@ describe('a customer turn', () => {
     const msgs = await history(token);
     const reply = msgs.at(-1);
     expect(reply?.author).toBe('agent');
-    expect(reply?.text).toBe(
-      'Oui, la robe wax noire existe en 42, il en reste 2. Elle coûte 15 000 FCFA.',
-    );
-    expect(reply?.quick_replies.map((q) => q.label)).toEqual(['Commander', 'Autres tailles']);
+    expect(reply?.text).toBe('Yes, the black wax dress comes in 42, 2 left. It costs $150.00.');
+    expect(reply?.quick_replies.map((q) => q.label)).toEqual(['Order', 'Other sizes']);
     expect(reply?.cards[0]).toMatchObject({
       type: 'product',
       title: 'Robe wax noire',
-      price: { amount: 15000, currency: 'XOF' },
+      price: { amount: 15000, currency: 'USD' },
     });
     expect(msgs.find((m) => m.author === 'customer')?.status).toBe('processed');
 
@@ -94,9 +92,9 @@ describe('a customer turn', () => {
 
   it('does not run a second turn for a repeated client_message_id', async () => {
     const { app, openChat, llm } = setup();
-    llm.push(() => [say('Bonjour !')]);
+    llm.push(() => [say('Hello!')]);
     const { token } = await openChat();
-    const payload = { client_message_id: 'same-id-123', kind: 'text', text: 'Salam' };
+    const payload = { client_message_id: 'same-id-123', kind: 'text', text: 'Hello' };
     const headers = { authorization: `Bearer ${token}` };
     const a = await app.inject({ method: 'POST', url: '/api/v1/chat/messages', headers, payload });
     await app.services.turns.idle();
@@ -108,10 +106,10 @@ describe('a customer turn', () => {
 
   it('merges a burst of messages into one turn', async () => {
     const { app, openChat, llm, history } = setup({ mergeWindowMs: 100 });
-    llm.push(() => [say('Quelle robe vous intéresse ?')]);
+    llm.push(() => [say('Which dress are you interested in?')]);
     const { token } = await openChat();
     const headers = { authorization: `Bearer ${token}` };
-    for (const text of ['Salam', 'robe bi', '42 ?'])
+    for (const text of ['Hello', 'the dress', '42 ?'])
       await app.inject({
         method: 'POST',
         url: '/api/v1/chat/messages',
@@ -121,7 +119,7 @@ describe('a customer turn', () => {
     await app.services.turns.idle();
     expect(llm.requests).toHaveLength(1);
     const userText = JSON.stringify(llm.requests[0]?.messages);
-    expect(userText).toContain('Salam');
+    expect(userText).toContain('Hello');
     expect(userText).toContain('42 ?');
     expect((await history(token)).filter((m) => m.author === 'agent')).toHaveLength(2);
   });
@@ -135,17 +133,21 @@ describe('a customer turn', () => {
     expect(core.notifications.at(-1)).toMatchObject({ type: 'conversation.handoff' });
   });
 
-  it('asks an English-speaking customer back in English', async () => {
+  it('names the language of the customer in the prompt, whatever it is', async () => {
     const { openChat, send, llm } = setup();
     llm.push(
       () => [say('Hello!')],
       () => [say('Bonjour !')],
+      () => [say('¡Hola!')],
     );
     const { token } = await openChat();
     await send(token, 'Do you have the black dress in size 42?');
-    expect(llm.requests[0]?.system.dynamic).toContain('réponds-lui en anglais');
+    expect(llm.requests[0]?.system.dynamic).toContain('writes in English: reply in English');
     await send(token, 'Vous avez la robe en 40 ?');
-    expect(llm.requests[1]?.system.dynamic).not.toContain('anglais');
+    expect(llm.requests[1]?.system.dynamic).toContain('writes in French: reply in French');
+    expect(llm.requests[1]?.system.dynamic).not.toContain('reply in English');
+    await send(token, 'Hola, ¿tienen el vestido negro en talla 42?');
+    expect(llm.requests[2]?.system.dynamic).toContain('writes in Spanish: reply in Spanish');
   });
 
   it('never lets the model announce an order it did not create', async () => {
@@ -155,7 +157,7 @@ describe('a customer turn', () => {
       () => [say('Votre commande A7K2 est bien enregistrée.')],
     );
     const { token } = await openChat();
-    await send(token, 'Oui je valide, Moussa +221770001122');
+    await send(token, 'Oui je valide, Moussa +14155550122');
     expect(core.orders).toHaveLength(0);
     expect(JSON.stringify(llm.requests[1]?.messages.at(-1))).toContain('create_order');
     expect((await history(token)).at(-1)?.text).toBe(
@@ -167,14 +169,16 @@ describe('a customer turn', () => {
   it('asks the model to fix a reply with an amount no tool returned, then hands off', async () => {
     const { openChat, send, history, llm, core } = setup();
     llm.push(
-      () => [say('Elle coûte 12 000 FCFA.')],
-      () => [say('Elle coûte toujours 12 000 FCFA.')],
+      () => [say('It costs $120.00.')],
+      () => [say('It still costs $120.00.')],
     );
     const { token, conversationId } = await openChat();
-    await send(token, 'Prix de la robe ?');
-    expect(JSON.stringify(llm.requests[1]?.messages.at(-1))).toContain('12000');
+    await send(token, 'Price of the dress?');
+    expect(JSON.stringify(llm.requests[1]?.messages.at(-1))).toContain('$120.00');
     const reply = (await history(token)).at(-1);
-    expect(reply?.text).toBe('Je transmets votre message au vendeur, il vous répond très vite.');
+    expect(reply?.text).toBe(
+      'I am passing your message to the vendor, who will answer you very soon.',
+    );
     expect(core.notifications.at(-1)).toMatchObject({
       type: 'conversation.handoff',
       conversation_id: conversationId,
@@ -185,17 +189,17 @@ describe('a customer turn', () => {
     const { openChat, send, history, llm, core, postEvent } = setup();
     const variant = variantOf(core, 'robe-wax-noire', '42');
     const items = [{ variant_id: variant, quantity: 1 }];
-    const delivery = { method: 'delivery', zone_id: 'dakar-plateau' };
+    const delivery = { method: 'delivery', zone_id: 'city-center' };
     llm.push(
       () => [toolCall('quote_cart', { items, delivery })],
       () => [
-        say('Total 16 000 FCFA livraison comprise. Je crée la commande ?\nBoutons: Oui | Non'),
+        say('Total $160.00 with delivery included. Shall I create the order?\nButtons: Yes | No'),
       ],
       () => [
         toolCall('create_order', {
           items,
           delivery,
-          customer: { display_name: 'Fatou', phone_e164: '+221771234567' },
+          customer: { display_name: 'Alex', phone_e164: '+14155550123' },
         }),
       ],
       (req) => {
@@ -203,19 +207,14 @@ describe('a customer turn', () => {
           (req.messages.at(-1)?.content[0] as { content: string }).content,
         ) as {
           number: string;
-          total_sat: number;
         };
-        return [
-          say(
-            `Commande ${result.number} créée : 16 000 FCFA (${result.total_sat} sats). Touchez « Payer ».`,
-          ),
-        ];
+        return [say(`Order ${result.number} created: $160.00. Tap "Pay".`)];
       },
     );
     const { token, conversationId } = await openChat();
-    await send(token, 'Je prends la robe noire en 42, livraison au Plateau');
-    expect((await history(token)).at(-1)?.text).toContain('16 000 FCFA');
-    await send(token, 'Oui, Fatou, +221771234567');
+    await send(token, 'I will take the black dress in 42, delivered to the city center');
+    expect((await history(token)).at(-1)?.text).toContain('$160.00');
+    await send(token, 'Yes, Alex, +14155550123');
 
     const msgs = await history(token);
     const card = msgs.at(-1)?.cards.find((c) => c.type === 'order') as
@@ -224,7 +223,7 @@ describe('a customer turn', () => {
     expect(card).toMatchObject({
       type: 'order',
       status: 'pending_payment',
-      total: { amount: 16000, currency: 'XOF' },
+      total: { amount: 16000, currency: 'USD' },
     });
     expect(card?.checkout_url).toMatch(/^http:\/\/localhost:3000\/c\//);
     expect(core.orders).toHaveLength(1);
@@ -239,8 +238,7 @@ describe('a customer turn', () => {
       data: {
         number: card?.number,
         conversation_ref: conversationId,
-        total: { amount: 16000, currency: 'XOF' },
-        total_sat: 27103,
+        total: { amount: 16000, currency: 'USD' },
       },
     };
     expect((await postEvent(event)).json()).toEqual({ received: true, duplicate: false });
@@ -249,7 +247,7 @@ describe('a customer turn', () => {
 
     const system = (await history(token)).filter((m) => m.author === 'system');
     expect(system).toHaveLength(1);
-    expect(system[0]?.text).toBe(`Paiement reçu. Commande ${card?.number} confirmée.`);
+    expect(system[0]?.text).toBe(`Payment received. Order ${card?.number} confirmed.`);
     expect(system[0]?.cards[0]).toMatchObject({
       type: 'order',
       status: 'paid',
@@ -265,13 +263,13 @@ describe('a customer turn', () => {
         toolCall('create_order', {
           items,
           delivery: { method: 'pickup' },
-          customer: { display_name: 'Fatou', phone_e164: '+221771234567' },
+          customer: { display_name: 'Alex', phone_e164: '+14155550123' },
         }),
       ],
-      () => [say('Je calcule d’abord le total.')],
+      () => [say('Let me work out the total first.')],
     );
     const { token } = await openChat();
-    await send(token, 'Commande vite');
+    await send(token, 'Order it now');
     expect(core.orders).toHaveLength(0);
     expect(JSON.stringify(llm.requests[1]?.messages.at(-1))).toContain('QUOTE_REQUIRED');
   });
@@ -279,39 +277,39 @@ describe('a customer turn', () => {
   it('creates the order when the address comes with the « oui », without a second quote', async () => {
     const { openChat, send, llm, core } = setup();
     const items = [{ variant_id: variantOf(core, 'robe-wax-noire', '42'), quantity: 1 }];
-    const customer = { display_name: 'Fatou', phone_e164: '+221771234567' };
+    const customer = { display_name: 'Alex', phone_e164: '+14155550123' };
     llm.push(
       () => [
         toolCall('quote_cart', {
           items,
-          delivery: { method: 'delivery', zone_id: 'dakar-plateau' },
+          delivery: { method: 'delivery', zone_id: 'city-center' },
         }),
       ],
-      () => [say('Total 16 000 FCFA. On valide ? Il me faut aussi votre adresse.')],
+      () => [say('Total .00. Shall I confirm? I also need your address.')],
       () => [
         toolCall('create_order', {
           items,
-          delivery: { method: 'delivery', zone_id: 'dakar-plateau', address_text: 'Rue 10 x 13' },
+          delivery: { method: 'delivery', zone_id: 'city-center', address_text: '10 Main Street' },
           customer,
         }),
       ],
-      () => [say('Commande créée.')],
+      () => [say('Order created.')],
       // Another zone changes the price: that still needs a new quote.
       () => [
         toolCall('create_order', {
           items,
-          delivery: { method: 'delivery', zone_id: 'thies' },
+          delivery: { method: 'delivery', zone_id: 'nearby-town' },
           customer,
         }),
       ],
-      () => [say('Je refais le total pour Thiès.')],
+      () => [say('I will redo the total for the nearby town.')],
     );
     const { token } = await openChat();
-    await send(token, 'La robe noire en 42, livraison au Plateau');
-    await send(token, 'Oui. Fatou, +221771234567, rue 10 x 13');
+    await send(token, 'The black dress in 42, delivered to the city center');
+    await send(token, 'Yes. Alex, +14155550123, 10 Main Street');
     expect(core.orders).toHaveLength(1);
     expect(core.orders[0]?.total).toBe(16000);
-    await send(token, 'Finalement livrez à Thiès');
+    await send(token, 'Actually, deliver to the nearby town');
     expect(core.orders).toHaveLength(1);
     expect(JSON.stringify(llm.requests.at(-1)?.messages.at(-1))).toContain('QUOTE_REQUIRED');
   });
@@ -321,10 +319,10 @@ describe('a customer turn', () => {
     const items = [{ variant_id: variantOf(core, 'boubou-bazin-bleu'), quantity: 1 }];
     llm.push(
       () => [toolCall('quote_cart', { items, delivery: { method: 'pickup' }, discount_pct: 50 })],
-      () => [say('Je peux faire 31 500 FCFA au mieux.')],
+      () => [say('I can do $315.00 at best.')],
     );
     const { token } = await openChat();
-    await send(token, 'Dernier prix ?');
+    await send(token, 'Best price?');
     const toolResult = JSON.parse(
       (llm.requests[1]?.messages.at(-1)?.content[0] as { content: string }).content,
     ) as {
@@ -355,10 +353,10 @@ describe('handoff and the vendor inbox', () => {
       () => [
         toolCall('handoff_to_vendor', {
           reason: 'complaint',
-          summary: 'Commande abîmée',
+          summary: 'Damaged order',
         }),
       ],
-      () => [say('Je préviens le vendeur, il vous répond ici.')],
+      () => [say('I am alerting the vendor, who will answer here.')],
     );
     const { token, conversationId } = await openChat();
     await send(token, 'Ma commande est arrivée abîmée');
@@ -385,13 +383,13 @@ describe('handoff and the vendor inbox', () => {
       headers: vendorHeaders,
       payload: {
         client_message_id: 'vendor-msg-001',
-        text: 'Bonjour, c’est Awa. 18 000 pour vous.',
+        text: 'Hi, this is Awa. $180 for you.',
       },
     });
     expect(vendorMsg.statusCode).toBe(201);
     expect((await history(token)).at(-1)).toMatchObject({
       author: 'vendor',
-      author_label: 'Awa Style (vendeur)',
+      author_label: 'Maple & Co (seller)',
     });
 
     // Back to bot: the vendor answered what was waiting, so the bot stays quiet.
@@ -438,7 +436,7 @@ describe('handoff and the vendor inbox', () => {
     });
     expect(proposed.statusCode).toBe(201);
     expect((await history(token)).at(-1)).toMatchObject({
-      text: expect.stringContaining('Commander'),
+      text: expect.stringContaining('Order'),
       cards: [
         {
           type: 'cart',
@@ -476,7 +474,7 @@ describe('handoff and the vendor inbox', () => {
         headers: { ...vendorHeaders, 'idempotency-key': 'vendor-order-key-0001' },
         payload: {
           client_message_id: 'vendor-order-01',
-          customer: { display_name: 'Fatou', phone_e164: '+221771234567' },
+          customer: { display_name: 'Alex', phone_e164: '+14155550123' },
           items,
           delivery,
           expected_total: quote.json().total,
@@ -508,10 +506,10 @@ describe('handoff and the vendor inbox', () => {
       headers: { ...vendorHeaders, 'idempotency-key': 'vendor-order-key-0002' },
       payload: {
         client_message_id: 'vendor-order-02',
-        customer: { display_name: 'Fatou', phone_e164: '+221771234567' },
+        customer: { display_name: 'Alex', phone_e164: '+14155550123' },
         items,
         delivery,
-        expected_total: { amount: 1, currency: 'XOF' },
+        expected_total: { amount: 1, currency: 'USD' },
       },
     });
     expect(stale.json().code).toBe('PRICE_CHANGED');
@@ -526,9 +524,9 @@ describe('handoff and the vendor inbox', () => {
       headers: vendorHeaders,
       payload: { mode: 'paused' },
     });
-    await send(token, 'Vous livrez à Thiès ?');
+    await send(token, 'Do you deliver to the suburbs?');
     expect(llm.requests).toHaveLength(0);
-    llm.push(() => [say('Oui, nous livrons à Thiès.')]);
+    llm.push(() => [say('Yes, we deliver to the suburbs.')]);
     await app.inject({
       method: 'POST',
       url: `/api/v1/conversations/${conversationId}/mode`,
@@ -536,7 +534,7 @@ describe('handoff and the vendor inbox', () => {
       payload: { mode: 'bot' },
     });
     await app.services.turns.idle();
-    expect((await history(token)).at(-1)?.text).toBe('Oui, nous livrons à Thiès.');
+    expect((await history(token)).at(-1)?.text).toBe('Yes, we deliver to the suburbs.');
   });
 
   it('rejects inbox calls without a session, from another origin, or for another vendor', async () => {
@@ -566,19 +564,19 @@ describe('plan limits and voice notes', () => {
     const { openChat, send, history, llm, core } = setup();
     core.usage.agent_turns = 1500;
     const { token } = await openChat();
-    await send(token, 'Bonjour');
+    await send(token, 'Hello');
     expect(llm.requests).toHaveLength(0);
     expect((await history(token)).at(-1)?.text).toBe(
-      'Je transmets votre message au vendeur, il vous répond très vite.',
+      'I am passing your message to the vendor, who will answer you very soon.',
     );
     expect(core.notifications.map((n) => n.type)).toContain('usage.warning');
   });
 
   it('reports one agent turn per reply', async () => {
     const { openChat, send, llm, core } = setup();
-    llm.push(() => [say('Bonjour !')]);
+    llm.push(() => [say('Hello!')]);
     const { token } = await openChat();
-    await send(token, 'Salam');
+    await send(token, 'Hello');
     expect(core.usage.agent_turns).toBe(1);
   });
 
@@ -627,7 +625,7 @@ describe('plan limits and voice notes', () => {
     await s.send(token, '', { kind: 'audio', media_key: key, text: undefined });
     expect(s.llm.requests).toHaveLength(0);
     expect((await s.history(token)).at(-1)?.text).toBe(
-      'Je n’ai pas bien compris le vocal, pouvez-vous l’écrire ?',
+      'I did not catch the voice note well. Could you write it?',
     );
   });
 });

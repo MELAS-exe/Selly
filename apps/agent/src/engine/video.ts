@@ -4,6 +4,7 @@
 
 import type { SearchResult } from '../core/types';
 import type { LlmBlock, LlmProvider, LlmRequest, LlmResponse } from './llm';
+import { formatAmount } from './money';
 
 let seq = 0;
 const call = (name: string, input: Record<string, unknown>): LlmBlock => ({
@@ -15,14 +16,13 @@ const call = (name: string, input: Record<string, unknown>): LlmBlock => ({
 const say = (text: string): LlmBlock => ({ type: 'text', text });
 
 /** The customer of the video. The number is a placeholder; it never shows on screen. */
-const CUSTOMER = { display_name: 'Fatou', phone_e164: '+221770000000' };
+const CUSTOMER = { display_name: 'Alex', phone_e164: '+14155550100' };
 const PRODUCT_QUERY = 'white sneakers';
 const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 
-const fcfa = (n: number) => `${n.toLocaleString('en-US')} FCFA`;
 const sizeIn = (text: string) => /\b(3[4-9]|4[0-6])\b/.exec(text)?.[1];
 
-type Zone = { id: string; label: string; fee: { amount: number } };
+type Zone = { id: string; label: string; fee: { amount: number; currency: string } };
 
 /** The shop and the conversation state, from the dynamic part of the system prompt (prompt.ts). */
 function context(req: LlmRequest) {
@@ -34,9 +34,18 @@ function context(req: LlmRequest) {
       return {};
     }
   };
-  const shop = tag('boutique') as { livraison?: { zones?: Zone[] } };
-  const state = tag('etat') as { draftId?: string };
-  return { zones: shop.livraison?.zones ?? [], draftId: state.draftId };
+  const shop = tag('shop') as {
+    delivery?: { zones?: Zone[] };
+    currency?: string;
+    locale?: string;
+  };
+  const state = tag('state') as { draftId?: string };
+  return {
+    zones: shop.delivery?.zones ?? [],
+    draftId: state.draftId,
+    currency: shop.currency ?? 'USD',
+    locale: shop.locale ?? 'en-US',
+  };
 }
 
 /** What the person wrote, turn by turn: user messages without the tool results and the engine's own notes. */
@@ -45,7 +54,7 @@ const personLines = (req: LlmRequest) =>
     .filter((m) => m.role === 'user')
     .map((m) =>
       m.content
-        .map((b) => (b.type === 'text' && !b.text.startsWith('[Contrôle') ? b.text : ''))
+        .map((b) => (b.type === 'text' && !b.text.startsWith('[Automatic check') ? b.text : ''))
         .join(' ')
         .trim(),
     )
@@ -57,9 +66,13 @@ export class VideoProvider implements LlmProvider {
   async complete(req: LlmRequest): Promise<LlmResponse> {
     const content =
       req.purpose === 'extraction'
-        ? [say(JSON.stringify(extraction()))]
+        ? [say(JSON.stringify(extraction(context(req).currency)))]
         : req.purpose === 'summary'
-          ? [say('The customer asked about the white sneakers in size 42, delivered to Mermoz.')]
+          ? [
+              say(
+                'The customer asked about the white sneakers in size 42, delivered to the city center.',
+              ),
+            ]
           : req.tools?.some((t) => t.name === 'create_product_draft')
             ? vendorTurn(req)
             : customerTurn(req);
@@ -94,22 +107,23 @@ function customerTurn(req: LlmRequest): LlmBlock[] {
   const size = sizeIn(lastText) ?? userTexts.map(sizeIn).findLast(Boolean) ?? '42';
   const product = (got.search_products as SearchResult | undefined)?.results[0];
   const variant = product?.variants.find((v) => Object.values(v.options).includes(size));
-  // The zone whose label names a place of the message ("Mermoz" in "Mermoz, Sacré-Cœur").
+  // The zone whose label names a place of the message ("Suburbs" in "Suburbs, Hill Road").
   const lower = lastText.toLowerCase();
   let place = '';
-  const zones = context(req).zones;
+  const ctx = context(req);
+  const zones = ctx.zones;
   const zone =
     zones.find((z) =>
       z.label.split(/,\s*/).some((p) => lower.includes(p.toLowerCase()) && (place = p)),
     ) ?? zones[0];
-  const asksDelivery = /deliver|how much|livr/i.test(lastText) || place !== '';
+  const asksDelivery = /deliver|how much/i.test(lastText) || place !== '';
 
   if (got.create_order) {
-    const o = got.create_order as { total: { amount: number } };
+    const o = got.create_order as { total: { amount: number; currency: string } };
     const fee = zone?.fee.amount ?? 0;
     return [
       say(
-        `Delivery to ${place || zone?.label || 'your area'} is ${fcfa(fee)}, so ${fcfa(o.total.amount)} in all. Your order is ready: pay with the button below.`,
+        `Delivery to ${place || zone?.label || 'your area'} is ${formatAmount({ amount: fee, currency: ctx.currency }, ctx.locale)}, so ${formatAmount(o.total, ctx.locale)} in all. Your order is ready: pay with the button below.`,
       ),
     ];
   }
@@ -136,8 +150,8 @@ function customerTurn(req: LlmRequest): LlmBlock[] {
     return [
       say(
         left > 0
-          ? `Mangi fi, jërëjëf! Yes, the ${product.title.toLowerCase()} are in stock in size ${size}: ${NUMBER_WORDS[left] ?? left} pair${left > 1 ? 's' : ''} left, ${fcfa(product.price.amount)}.`
-          : `Mangi fi, jërëjëf! The ${product.title.toLowerCase()} are sold out in size ${size} for now.`,
+          ? `Yes, the ${product.title.toLowerCase()} are in stock in size ${size}: ${NUMBER_WORDS[left] ?? left} pair${left > 1 ? 's' : ''} left, ${formatAmount(product.price, ctx.locale)}.`
+          : `The ${product.title.toLowerCase()} are sold out in size ${size} for now.`,
       ),
     ];
   }
@@ -150,14 +164,14 @@ function customerTurn(req: LlmRequest): LlmBlock[] {
 function vendorTurn(req: LlmRequest): LlmBlock[] {
   const got = results(req);
   const lastText = personLines(req).at(-1) ?? '';
-  const { draftId } = context(req);
+  const { draftId, currency, locale } = context(req);
 
   if (got.confirm_product_draft)
     return [say('Done! The white sneakers are in your shop now, 10 pairs in stock.')];
   if (got.create_product_draft)
     return [
       say(
-        'Here is the product: White sneakers, 20,000 FCFA, sizes 40 to 44, two pairs each. Shall I publish it?',
+        `Here is the product: White sneakers, ${formatAmount({ amount: 20000, currency }, locale)}, sizes 40 to 44, two pairs each. Shall I publish it?`,
       ),
     ];
   if (/photo/i.test(lastText)) {
@@ -170,7 +184,7 @@ function vendorTurn(req: LlmRequest): LlmBlock[] {
 }
 
 /** What the "model" reads in the sneakers photo and the vendor's sentence. */
-function extraction() {
+function extraction(currency: string) {
   const sure = (value: unknown, from = 'text') => ({ value, confidence: 0.95, from });
   return {
     title: sure('White sneakers'),
@@ -179,7 +193,7 @@ function extraction() {
       'image',
     ),
     category: { value: 'Shoes', confidence: 0.85, from: 'image' },
-    price: sure({ amount: 20000, currency: 'XOF' }),
+    price: sure({ amount: 20000, currency }),
     variants: sure(
       ['40', '41', '42', '43', '44'].map((size) => ({ options: { size, color: null }, stock: 2 })),
     ),

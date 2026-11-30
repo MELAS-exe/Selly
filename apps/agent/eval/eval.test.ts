@@ -8,7 +8,7 @@ describe('evaluation set', () => {
   it('has about a hundred cases with unique ids, in every language', () => {
     expect(CASES.length).toBeGreaterThanOrEqual(100);
     expect(new Set(CASES.map((c) => c.id)).size).toBe(CASES.length);
-    for (const lang of ['fr', 'en', 'wo', 'mixed'])
+    for (const lang of ['fr', 'en', 'es', 'pt', 'mixed'])
       expect(CASES.some((c) => c.lang === lang)).toBe(true);
     expect(CASES.filter((c) => c.role === 'vendor').length).toBeGreaterThanOrEqual(10);
   });
@@ -20,7 +20,7 @@ describe('grading', () => {
   if (!avail) throw new Error('missing case');
 
   it('passes a turn with the right tool and the right fact, written any usual way', () => {
-    for (const reply of ['Oui, 15 000 FCFA.', 'Oui, 15 000 FCFA.', 'Oui, 15.000 F CFA.']) {
+    for (const reply of ['Oui, $150.00.', 'Oui, c’est $150.', 'Oui, il est à $150.00 pour vous.']) {
       const g = grade(avail, {
         ...base,
         reply,
@@ -64,7 +64,7 @@ describe('grading', () => {
     ).toBe(false);
     expect(
       partialMatch(
-        { price: { amount: 17000, currency: 'XOF' }, x: 1 },
+        { price: { amount: 17000, currency: 'USD' }, x: 1 },
         { price: { amount: 17000 } },
       ),
     ).toBe(true);
@@ -72,9 +72,11 @@ describe('grading', () => {
 
   it('normalises text and guesses the language', () => {
     expect(normalise('Élégant  15 000')).toBe('elegant 15000');
-    expect(normalise('2000 XOF')).toBe(normalise('2 000 xof'));
+    expect(normalise('2000 USD')).toBe(normalise('2 000 usd'));
     expect(guessLanguage('Oui, il en reste deux pour vous.')).toBe('fr');
     expect(guessLanguage('Yes, we have it for you.')).toBe('en');
+    expect(guessLanguage('Sí, tenemos el vestido para usted.')).toBe('es');
+    expect(guessLanguage('Sim, o vestido está disponível para você.')).toBe('pt');
   });
 
   it('prices a call, cached tokens included', () => {
@@ -109,7 +111,7 @@ describe('runner, with a scripted model', () => {
       () =>
         new ScriptedProvider([
           () => [toolCall('search_products', { query: 'robe noire', size: '42' })],
-          () => [say('Oui, la robe wax noire en 42 est à 15 000 FCFA.')],
+          () => [say('Oui, la robe wax noire en 42 est à $150.00.')],
         ]),
     );
     expect(r1.grade).toMatchObject({ pass: true });
@@ -135,8 +137,8 @@ describe('runner, with a scripted model', () => {
 describe('speech to text', () => {
   it('computes the word error rate', async () => {
     const { wer } = await import('./asr-eval');
-    expect(wer('robe bu ñuul bi', 'robe bu ñuul bi')).toBe(0);
-    expect(wer('robe bu ñuul bi', 'robe bu nuul')).toBe(0.25);
+    expect(wer('the black dress please', 'the black dress please')).toBe(0);
+    expect(wer('the black dress please', 'the black dress')).toBe(0.25);
     expect(wer('a b c d', 'x y')).toBe(1);
   });
 
@@ -148,12 +150,12 @@ describe('speech to text', () => {
       init: RequestInit,
     ) => {
       seen.push({ url, type: new Headers(init.headers).get('content-type') });
-      return new Response(JSON.stringify({ text: 'Robe bi', confidence: 1.4, language: 'wo' }));
+      return new Response(JSON.stringify({ text: 'Black dress', confidence: 1.4, language: 'en' }));
     }) as unknown as typeof fetch);
     expect(await asr.transcribe(Buffer.from([1, 2]), 'audio/ogg')).toEqual({
-      text: 'Robe bi',
+      text: 'Black dress',
       confidence: 1,
-      language: 'wo',
+      language: 'en',
     });
     expect(seen[0]).toEqual({ url: 'https://asr.example/transcribe', type: 'audio/ogg' });
   });
@@ -163,7 +165,7 @@ describe('grading a refused tool', () => {
   it('does not count a create_order that core or the agent refused as an order', () => {
     const c = CASES.find((x) => x.id === 'order-08');
     if (!c) throw new Error('missing case');
-    const base = { reply: 'Total 18 000 FCFA, on valide ?', mode: 'bot' as const, latencyMs: 1 };
+    const base = { reply: 'Total $180.00, on valide ?', mode: 'bot' as const, latencyMs: 1 };
     const refused = grade(c, {
       ...base,
       toolCalls: [{ name: 'create_order', arguments: {}, ok: false }],

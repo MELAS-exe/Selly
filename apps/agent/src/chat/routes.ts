@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { AgentServices } from '../app';
 import { assistantLabel, toChatMessage } from '../conversations';
 import { AppError, CoreError } from '../errors';
+import { langOfLocale, pick } from '../i18n';
 import { newChatToken, sha256, uuidv7, visitorLabel } from '../ids';
 import { authenticateChat, CHAT_SESSION_DAYS } from './auth';
 import { streamEvents } from './hub';
@@ -86,31 +87,71 @@ export function registerChatRoutes(app: FastifyInstance, s: AgentServices) {
       expiresAt,
     });
 
-    // The first message is the disclosure (section 8.4), in the shop's language.
-    const en = vendor.locale.toLowerCase().startsWith('en');
+    // The first message is the disclosure (section 8.4), in the visitor's language when the widget sends
+    // it, otherwise in the shop's.
+    const lang = langOfLocale(body.locale ?? vendor.locale);
     const name = vendor.display_name;
-    const disclosure = en
-      ? `Automatic assistant of ${name}. The seller can take over at any time.`
-      : `Assistant automatique de ${name}. Le vendeur peut prendre la main à tout moment.`;
-    const hello = en
-      ? `Hello! I am the automatic assistant of ${name}. The seller can take over at any time.`
-      : `Bonjour ! Je suis l’assistant automatique de ${name}. Le vendeur peut me remplacer à tout moment.`;
+    const disclosure = pick(lang, {
+      en: `Automatic assistant of ${name}. The seller can take over at any time.`,
+      fr: `Assistant automatique de ${name}. Le vendeur peut prendre la main à tout moment.`,
+      es: `Asistente automático de ${name}. El vendedor puede tomar el control en cualquier momento.`,
+      pt: `Assistente automático de ${name}. O vendedor pode assumir a qualquer momento.`,
+    });
+    const hello = pick(lang, {
+      en: `Hello! I am the automatic assistant of ${name}. The seller can take over at any time.`,
+      fr: `Bonjour ! Je suis l’assistant automatique de ${name}. Le vendeur peut me remplacer à tout moment.`,
+      es: `¡Hola! Soy el asistente automático de ${name}. El vendedor puede reemplazarme en cualquier momento.`,
+      pt: `Olá! Sou o assistente automático de ${name}. O vendedor pode me substituir a qualquer momento.`,
+    });
+    const question = pick(
+      lang,
+      body.product_id
+        ? {
+            en: 'A question about this item?',
+            fr: 'Une question sur cet article ?',
+            es: '¿Una pregunta sobre este artículo?',
+            pt: 'Alguma dúvida sobre este artigo?',
+          }
+        : {
+            en: 'What are you looking for?',
+            fr: 'Que cherchez-vous ?',
+            es: '¿Qué está buscando?',
+            pt: 'O que você procura?',
+          },
+    );
+    const deliveryLabel = pick(lang, {
+      en: 'Delivery',
+      fr: 'Livraison',
+      es: 'Entrega',
+      pt: 'Entrega',
+    });
     const greeting = await s.conversations.agentReply(
       conv,
       {
-        text: body.product_id
-          ? `${hello} ${en ? 'A question about this item?' : 'Une question sur cet article ?'}`
-          : `${hello} ${en ? 'What are you looking for?' : 'Que cherchez-vous ?'}`,
+        text: `${hello} ${question}`,
         cards: [],
-        quickReplies: body.product_id
-          ? [
-              { id: 'sizes', label: en ? 'Sizes in stock' : 'Tailles disponibles' },
-              { id: 'delivery', label: en ? 'Delivery' : 'Livraison' },
-            ]
-          : [
-              { id: 'browse', label: en ? 'See what is new' : 'Voir les nouveautés' },
-              { id: 'delivery', label: en ? 'Delivery' : 'Livraison' },
-            ],
+        quickReplies: [
+          body.product_id
+            ? {
+                id: 'sizes',
+                label: pick(lang, {
+                  en: 'Sizes in stock',
+                  fr: 'Tailles disponibles',
+                  es: 'Tallas disponibles',
+                  pt: 'Tamanhos disponíveis',
+                }),
+              }
+            : {
+                id: 'browse',
+                label: pick(lang, {
+                  en: 'See what is new',
+                  fr: 'Voir les nouveautés',
+                  es: 'Ver novedades',
+                  pt: 'Ver novidades',
+                }),
+              },
+          { id: 'delivery', label: deliveryLabel },
+        ],
       },
       assistantLabel(vendor.display_name, vendor.locale),
     );

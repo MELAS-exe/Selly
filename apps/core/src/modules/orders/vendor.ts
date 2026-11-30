@@ -7,10 +7,10 @@ import { decodeCursor, encodeCursor, iso, money } from '../../util';
 import { isUuid, type Vendor } from '../catalog/store';
 import { audit, publishEvent } from '../events/outbox';
 import * as inventory from '../inventory/service';
-import { orderEventData } from '../payments/service';
+import { expireSessions, orderEventData } from '../payments/service';
 import { fulfillOrder } from './internal';
 
-const { orders, orderItems, customers, invoices } = core;
+const { orders, orderItems, customers, payments } = core;
 type Order = typeof orders.$inferSelect;
 type Status = Order['status'];
 
@@ -25,25 +25,28 @@ export async function vendorOrderView(ctx: Context, o: Order) {
     address_text?: string;
     note?: string;
   };
-  const cur = o.pricingCurrency;
+  const cur = o.currency;
   return {
     id: o.id,
     number: o.number,
     status: o.status,
     attention: o.attention,
     channel: o.channel,
-    customer: { display_name: c?.displayName ?? '', phone_e164: c?.phoneE164 ?? null },
+    customer: {
+      display_name: c?.displayName ?? '',
+      phone_e164: c?.phoneE164 ?? null,
+      email: o.customerEmail,
+    },
     items: items.map((i) => ({
       title: i.titleSnapshot,
       options: i.optionsSnapshot,
       quantity: i.quantity,
       unit_price: money(i.unitPriceAmount, i.priceCurrency),
     })),
-    subtotal: money(o.subtotalXof, cur),
-    delivery_fee: money(o.deliveryFeeXof, cur),
-    discount: money(o.discountXof, cur),
-    total: money(o.totalXof, cur),
-    total_sat: o.totalMsat / 1000,
+    subtotal: money(o.subtotalAmount, cur),
+    delivery_fee: money(o.deliveryFeeAmount, cur),
+    discount: money(o.discountAmount, cur),
+    total: money(o.totalAmount, cur),
     delivery: {
       method: d.method ?? 'pickup',
       zone_id: d.zone_id ?? null,
@@ -112,9 +115,9 @@ export async function fulfillVendorOrder(ctx: Context, vendor: Vendor, id: strin
 }
 
 /**
- * Cancels an order. Unpaid: its stock is released and its open invoices cancelled; a payment that still arrives is
- * recorded as a late payment (architecture.md section 4.4). Paid: cancelled without touching stock (the item may
- * never have left, or be damaged); the vendor refunds from their own wallet and adjusts stock by hand.
+ * Cancels an order. Unpaid: its stock is released and its open Checkout Sessions ended; a payment that still arrives
+ * is recorded as a late payment (architecture.md section 4.4). Paid: cancelled without touching stock (the item may
+ * never have left, or be damaged); the vendor refunds from their Stripe dashboard and adjusts stock by hand.
  * Fulfilled orders cannot be cancelled. Cancelling twice is harmless.
  */
 export async function cancelVendorOrder(ctx: Context, vendor: Vendor, id: string, reason: string) {
@@ -126,6 +129,8 @@ export async function cancelVendorOrder(ctx: Context, vendor: Vendor, id: string
       `Order ${o.number} is fulfilled and cannot be cancelled.`,
     );
   const now = ctx.now();
+  let ended: { provider: (typeof payments.$inferSelect)['provider']; providerSessionId: string }[] =
+    [];
   await ctx.db.transaction(async (tx) => {
     const rows = await tx
       .update(orders)
@@ -140,10 +145,11 @@ export async function cancelVendorOrder(ctx: Context, vendor: Vendor, id: string
       );
     if (o.status === 'pending_payment') {
       await inventory.release(tx, o.id, `vendor:${vendor.id}`);
-      await tx
-        .update(invoices)
+      ended = await tx
+        .update(payments)
         .set({ status: 'cancelled' })
-        .where(and(eq(invoices.orderId, o.id), eq(invoices.status, 'pending')));
+        .where(and(eq(payments.orderId, o.id), eq(payments.status, 'pending')))
+        .returning({ provider: payments.provider, providerSessionId: payments.providerSessionId });
     }
     await audit(tx, {
       actor: `vendor:${vendor.id}`,
@@ -159,5 +165,6 @@ export async function cancelVendorOrder(ctx: Context, vendor: Vendor, id: string
       now,
     });
   });
+  await expireSessions(ctx, ended);
   return vendorOrderView(ctx, await findVendorOrderById(ctx, vendor, id));
 }

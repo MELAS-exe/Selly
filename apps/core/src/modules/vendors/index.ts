@@ -7,9 +7,6 @@ import { findVendorById, findVendorBySlug, storeStatus, vendorSettings } from '.
 import { removeEmail, requestEmail, verifyEmail } from '../events/email';
 import { createBody, createVendor, patchBody, patchVendor, vendorView } from './service';
 
-const whatsappLink = (e164: string | null) =>
-  e164 ? `https://wa.me/${e164.replace('+', '')}` : null;
-
 // Vendors and shop settings. Internal routes for the agent (architecture.md section 5.2 group G).
 export const vendorsModule: FastifyPluginAsync = async (app) => {
   const ctx = () => app.ctx;
@@ -37,13 +34,13 @@ export const vendorsModule: FastifyPluginAsync = async (app) => {
       display_name: v.displayName,
       slug: v.slug,
       locale: v.locale,
-      pricing_currency: s.pricingCurrency,
+      currency: v.currency,
       tone: s.tone,
       negotiation: { mode: s.negotiation.mode, max_discount_pct: s.negotiation.maxDiscountPct },
       delivery: s.delivery,
       hours: s.hours,
       policies: s.policies,
-      whatsapp_link: whatsappLink(v.contactWhatsappE164),
+      contact_phone_e164: v.contactPhoneE164,
       store_url: `${ctx().config.APP_BASE_URL}/s/${v.slug}`,
       languages: s.languages,
     };

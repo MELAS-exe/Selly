@@ -12,6 +12,7 @@ import { ShopMark } from '@/components/storefront/shop-mark';
 import { ShopMenu } from '@/components/storefront/shop-menu';
 import { storefrontStyle } from '@/lib/brand-colors';
 import { getStore } from '@/lib/core';
+import { messageLink } from '@/lib/format';
 import { langOf, type T, translator } from '@/lib/i18n';
 import '@/components/storefront/storefront.css';
 // The turning rings (pv-spin) take their keyframes from the landing page's styles.
@@ -38,11 +39,11 @@ export default async function ShopLayout({
 }) {
   const { slug } = await params;
   const { store, preview } = await getStore(slug);
-  const unpublished = store.ordering?.reason === 'wallet_missing';
+  const unpublished = store.ordering?.reason === 'payments_unavailable';
   // The shop speaks its vendor's language (lib/i18n.ts): the layout here, its client components through LangProvider.
   const lang = langOf(store.locale);
   const t = translator(lang);
-  // Not published (no wallet yet) or closed (trial over, plan suspended): customers get this notice only, nothing
+  // Not published (payments not set up yet) or closed (trial over, plan suspended): customers get this notice only, nothing
   // of the shop behind it. The owner sees the whole shop, with the preview bar.
   if (store.status !== 'active' && !preview)
     return <ClosedShop name={store.display_name} soon={unpublished} t={t} />;
@@ -52,10 +53,7 @@ export default async function ShopLayout({
     banner?.text ??
     (delivery
       ? `${delivery.title}, ${delivery.sub}`
-      : t(
-          'Paiement en bitcoin, directement à la boutique',
-          'Pay in bitcoin, straight to the shop',
-        ));
+      : t('Paiement sécurisé par Stripe', 'Secure payment by Stripe'));
 
   return (
     <LangProvider lang={lang}>
@@ -139,14 +137,14 @@ export default async function ShopLayout({
             <ShopMark name={store.display_name} logo={store.branding?.logo_url ?? null} />
             <p className="text-[0.9375rem] text-d-ink-soft">
               {t(
-                'Paiement en bitcoin, directement à la boutique.',
-                'Paid in bitcoin, straight to the shop.',
+                'Paiement sécurisé par Stripe, directement à la boutique.',
+                'Secure payment by Stripe, straight to the shop.',
               )}{' '}
               <a
-                href="/aide/payer-en-bitcoin"
+                href="/help/payments"
                 className="font-medium text-[var(--sf-ink)] underline underline-offset-4"
               >
-                {t('Comment payer', 'How to pay')}
+                {t('Comment payer', 'How payment works')}
               </a>
             </p>
             {store.powered_by_badge && (
@@ -162,7 +160,11 @@ export default async function ShopLayout({
         </footer>
 
         {store.chat.enabled && (
-          <AskSelly slug={slug} storeName={store.display_name} whatsappLink={store.whatsapp_link} />
+          <AskSelly
+            slug={slug}
+            storeName={store.display_name}
+            contactLink={messageLink(store.contact_phone_e164)}
+          />
         )}
       </div>
     </LangProvider>
@@ -177,8 +179,8 @@ function PreviewBar({ unpublished, t }: { unpublished: boolean; t: T }) {
         <strong>{t('Aperçu.', 'Preview.')}</strong>{' '}
         {unpublished
           ? t(
-              'Vos clients ne voient pas encore la boutique : liez un portefeuille pour la publier.',
-              'Your customers cannot see the shop yet: link a wallet to publish it.',
+              'Vos clients ne voient pas encore la boutique : activez les paiements Stripe pour la publier.',
+              'Your customers cannot see the shop yet: set up Stripe payments to publish it.',
             )
           : t(
               'La boutique est fermée au public : choisissez une formule pour la rouvrir.',
@@ -186,11 +188,11 @@ function PreviewBar({ unpublished, t }: { unpublished: boolean; t: T }) {
             )}
       </span>
       <a
-        href={unpublished ? '/app/portefeuille' : '/app/abonnement'}
+        href={unpublished ? '/app/payouts' : '/app/billing'}
         className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4"
       >
         {unpublished
-          ? t('Lier un portefeuille', 'Link a wallet')
+          ? t('Activer les paiements', 'Set up payments')
           : t('Voir les formules', 'See the plans')}
       </a>
     </div>

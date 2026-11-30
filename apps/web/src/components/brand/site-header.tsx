@@ -4,7 +4,7 @@ import { type CSSProperties, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 /**
- * The header used on every public page (landing, pricing, sign-in, onboarding, the bitcoin guide): the wordmark on the
+ * The header used on every public page (landing, pricing, sign-in, onboarding): the wordmark on the
  * left, the links on the right (Home, Pricing, Sign in, Create your shop). Kept in one place so the links and styling
  * never drift between pages.
  *
@@ -18,8 +18,7 @@ import { createPortal } from 'react-dom';
 
 const LINKS = [
   { href: '/', label: 'Home' },
-  { href: '/tarifs', label: 'Pricing' },
-  { href: '/aide/payer-en-bitcoin', label: 'Pay with bitcoin', menuOnly: true },
+  { href: '/pricing', label: 'Pricing' },
   { href: '/app/login', label: 'Sign in' },
 ] as const;
 
@@ -114,12 +113,12 @@ export function SiteHeader({
           </a>
 
           <nav aria-label="Main" className="hidden md:flex items-center gap-8">
-            {LINKS.filter((l) => !('menuOnly' in l)).map((l) => (
+            {LINKS.map((l) => (
               <a key={l.label} href={l.href} className={link}>
                 {l.label}
               </a>
             ))}
-            <a href="/app/login" className={link}>
+            <a href="/app/signup" className={link}>
               Create your shop <Arrow />
             </a>
           </nav>
@@ -176,7 +175,7 @@ export function SiteHeader({
               </ol>
             </nav>
             <a
-              href="/app/login"
+              href="/app/signup"
               onClick={() => setOpen(false)}
               className="site-menu-item mt-10 flex items-center justify-center gap-2 bg-[#173B32] px-6 py-5 pv-sans text-xs uppercase tracking-[0.2em] font-medium text-[#F6F4F0]"
               style={{ '--i': LINKS.length } as CSSProperties}

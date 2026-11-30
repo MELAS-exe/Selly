@@ -7,7 +7,9 @@ import { z } from 'zod';
 import type { CallContext, CoreClient } from '../core/client';
 import type { AgentProfile, Card, CartQuote, Money, QuickReply } from '../core/types';
 import type { LlmToolDef } from '../engine/llm';
+import { withDisplay } from '../engine/money';
 import { CoreError } from '../errors';
+import { type Lang, langOfLocale, pick } from '../i18n';
 import { UUID_RE } from '../ids';
 import type { Conversation, ConversationState, UndoAction } from '../store/types';
 import type { ProductExtractor } from '../vision';
@@ -60,7 +62,13 @@ interface ToolSpec<S extends z.ZodType> {
 
 const tool = <S extends z.ZodType>(spec: ToolSpec<S>) => spec as unknown as ToolSpec<z.ZodType>;
 
-const money = z.strictObject({ amount: z.number().int().min(0), currency: z.enum(['XOF', 'SAT']) });
+const money = z.strictObject({
+  amount: z.number().int().min(0).describe('integer minor units: $20.00 is 2000'),
+  currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/)
+    .describe('ISO 4217 code of the shop currency'),
+});
 const items = z
   .array(
     z.strictObject({
@@ -73,7 +81,7 @@ const items = z
 const orderNumber = z
   .string()
   .regex(/^[A-Za-z0-9]{3,12}$/)
-  .describe('numéro court, par exemple A7K2');
+  .describe('short order number, for example A7K2');
 const delivery = z.strictObject({
   method: z.enum(['delivery', 'pickup']),
   zone_id: z
@@ -84,8 +92,12 @@ const delivery = z.strictObject({
   note: z.string().max(300).optional(),
 });
 
-/** Button labels follow the shop's language (vendor locale "en": English). */
-const inEnglish = (ctx: ToolContext) => ctx.profile.locale.toLowerCase().startsWith('en');
+/** Button labels follow the shop's language (English unless the shop locale is French, Spanish or Portuguese). */
+const label = (ctx: ToolContext, texts: { en: string } & Partial<Record<Lang, string>>) =>
+  pick(langOfLocale(ctx.profile.locale), texts);
+const CONFIRM = { en: 'Confirm', fr: 'Valider', es: 'Confirmar', pt: 'Confirmar' };
+const EDIT = { en: 'Edit', fr: 'Modifier', es: 'Editar', pt: 'Editar' };
+const UNDO = { en: 'Undo', fr: 'Annuler', es: 'Deshacer', pt: 'Desfazer' };
 
 function rememberAmounts(ctx: ToolContext, ...values: (Money | null | undefined)[]) {
   for (const v of values) if (v) ctx.out.amounts.add(v.amount);
@@ -107,12 +119,16 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 const searchProducts = tool({
   name: 'search_products',
   description:
-    "Cherche dans le catalogue de la boutique. Renvoie jusqu'à 5 produits avec prix, lien et stock disponible par variante. Utilise-le pour toute question de prix, de disponibilité, de taille ou de couleur.",
+    "Searches the shop's catalog. Returns up to 5 products with price, link and available stock per variant. Use it for any question about price, availability, size or color.",
   input: z.strictObject({
-    query: z.string().min(1).describe('mots du client, par exemple "robe noire"'),
-    size: z.string().optional().describe('taille ou pointure normalisée, par exemple "42"'),
-    color: z.string().optional().describe('couleur en français, par exemple "noir"'),
-    max_price_xof: z.number().int().optional(),
+    query: z.string().min(1).describe('the customer\'s words, for example "black dress"'),
+    size: z.string().optional().describe('normalised size, for example "42" or "M"'),
+    color: z.string().optional().describe('color as the catalog writes it, for example "black"'),
+    max_price: z
+      .number()
+      .int()
+      .optional()
+      .describe('highest price in minor units of the shop currency: $50.00 is 5000'),
     limit: z.number().int().min(1).max(5).optional(),
   }),
   async run(p, ctx) {
@@ -122,7 +138,7 @@ const searchProducts = tool({
         q: p.query,
         size: p.size,
         color: p.color,
-        max_price_xof: p.max_price_xof,
+        max_price: p.max_price,
         limit: p.limit ?? 5,
       },
       ctx.call,
@@ -145,7 +161,7 @@ const searchProducts = tool({
 
 const getProduct = tool({
   name: 'get_product',
-  description: 'Détail d’un produit : description, options, variantes et stock disponible.',
+  description: 'Product detail: description, options, variants and available stock.',
   input: z.strictObject({ product_id: z.uuid() }),
   async run(p, ctx) {
     const d = await ctx.core.getProduct(ctx.conversation.vendorId, p.product_id, ctx.call);
@@ -166,7 +182,7 @@ const getProduct = tool({
 const quoteCart = tool({
   name: 'quote_cart',
   description:
-    'Calcule le total exact (articles, livraison, remise) côté boutique. Obligatoire avant create_order, avec la livraison. Ne calcule jamais un total toi-même. discount_pct est la remise demandée ; la boutique la plafonne à max_discount_pct. Sans delivery, le prix est calculé hors livraison (delivery_included false) : utile pour répondre tout de suite à un client qui marchande ; dis alors « hors livraison ». Si la taille n’est pas encore choisie, prends n’importe quelle variante en stock du produit.',
+    'Computes the exact total (items, delivery, discount) on the shop side. Required before create_order, with the delivery. Never compute a total yourself. discount_pct is the requested discount; the shop caps it at max_discount_pct. Without delivery the price is computed before delivery (delivery_included false): useful to answer a haggling customer right away; say "before delivery" then. If the size is not chosen yet, take any in-stock variant of the product.',
   input: z.strictObject({
     items,
     delivery: delivery.optional(),
@@ -209,7 +225,7 @@ function rememberQuote(
 const createOrder = tool({
   name: 'create_order',
   description:
-    'Crée la commande et le lien de paiement Lightning. Seulement après un « oui » explicite du client au total annoncé par quote_cart, avec les mêmes articles et la même livraison. Il faut le nom et le numéro de téléphone du client (format +221...).',
+    'Creates the order and its secure Stripe checkout link. Only after an explicit "yes" from the customer to the total quote_cart announced, with the same items and the same delivery. Needs the customer\'s name and phone number (international format, +14155550100).',
   input: z.strictObject({
     items,
     delivery,
@@ -218,7 +234,7 @@ const createOrder = tool({
       phone_e164: z
         .string()
         .regex(/^\+[1-9][0-9]{7,14}$/)
-        .describe('numéro au format international, par exemple +221771234567'),
+        .describe('international format, for example +14155550100'),
     }),
   }),
   async run(p, ctx) {
@@ -232,7 +248,7 @@ const createOrder = tool({
     if (!q || !sameJson(q.items, p.items) || !sameJson(priced(q.delivery), priced(p.delivery))) {
       return {
         error: 'QUOTE_REQUIRED',
-        hint: 'Appelle quote_cart avec ces articles et cette livraison, annonce le total au client et attends son accord.',
+        hint: 'Call quote_cart with these items and this delivery, state the total to the customer and wait for their agreement.',
       };
     }
     // Same quote and customer give the same key, so a retry never creates a second order.
@@ -255,7 +271,6 @@ const createOrder = tool({
       ctx.call,
     );
     rememberAmounts(ctx, order.total);
-    ctx.out.amounts.add(order.total_sat);
     ctx.state.lastOrderNumber = order.number;
     ctx.state.orders = { ...(ctx.state.orders ?? {}), [order.number]: order.checkout_url };
     ctx.state.customer = p.customer;
@@ -267,7 +282,6 @@ const createOrder = tool({
       number: order.number,
       status: 'pending_payment',
       total: order.total,
-      total_sat: order.total_sat,
       checkout_url: order.checkout_url,
       expires_at: order.expires_at,
     });
@@ -277,13 +291,13 @@ const createOrder = tool({
 
 const getOrderStatus = tool({
   name: 'get_order_status',
-  description: 'Statut d’une commande par son numéro court (par exemple A7K2).',
+  description: 'Status of an order by its short number (for example A7K2).',
   input: z.strictObject({ number: orderNumber }),
   async run(p, ctx) {
     // A customer only sees the orders created in this conversation, never the shop's other orders.
     const number = p.number.toUpperCase();
     if (!ctx.state.orders?.[number])
-      return { error: 'NOT_FOUND', hint: 'Aucune commande de ce numéro dans cette discussion.' };
+      return { error: 'NOT_FOUND', hint: 'No order with this number in this conversation.' };
     const o = await ctx.core.getOrder(ctx.conversation.vendorId, number, ctx.call);
     rememberAmounts(ctx, o.total);
     return o;
@@ -293,7 +307,7 @@ const getOrderStatus = tool({
 const getShopInfo = tool({
   name: 'get_shop_info',
   description:
-    'Informations de la boutique : livraison (zones et frais), horaires, adresse de retrait, retours, paiement.',
+    'Shop information: delivery (zones and fees), opening hours, pickup address, returns, payment.',
   input: z.strictObject({ topic: z.enum(['delivery', 'hours', 'location', 'returns', 'payment']) }),
   async run(p, ctx) {
     const pr = ctx.profile;
@@ -310,7 +324,7 @@ const getShopInfo = tool({
       case 'payment':
         return {
           payment: pr.policies.payment,
-          help: 'Le client paie une facture Lightning en bitcoin. Sans bitcoin, la page /aide/payer-en-bitcoin explique comment en acheter avec Orange Money ou Wave.',
+          help: 'The customer pays by card on a secure Stripe checkout link, which the Pay button of the order card opens.',
         };
     }
   },
@@ -319,16 +333,20 @@ const getShopInfo = tool({
 const handoff = tool({
   name: 'handoff_to_vendor',
   description:
-    'Passe la main au vendeur : le client demande une personne, une négociation dépasse la limite, une réclamation, un problème de commande, ou tu ne comprends pas après deux essais.',
+    'Hands over to the vendor: the customer asks for a person, a negotiation goes beyond the limit, a complaint, an order problem, or you do not understand after two tries.',
   input: z.strictObject({
     reason: z.enum(['customer_request', 'negotiation', 'complaint', 'unsure', 'other']),
-    summary: z.string().min(3).max(500).describe('résumé pour le vendeur, en français'),
+    summary: z
+      .string()
+      .min(3)
+      .max(500)
+      .describe('summary for the vendor, in the language of the shop locale'),
   }),
   async run(p, ctx) {
     ctx.out.handoff = p;
     return {
       ok: true,
-      note: 'Le vendeur est prévenu. Dis au client qu’il va lui répondre ici même.',
+      note: 'The vendor has been alerted. Tell the customer the vendor will answer in this chat.',
     };
   },
 });
@@ -343,14 +361,14 @@ async function resolveProduct(ctx: ToolContext, ref: string) {
     ctx.call,
   );
   if (res.results.length === 0)
-    return { error: 'NOT_FOUND', hint: `Aucun produit ne correspond à « ${ref} ».` } as const;
+    return { error: 'NOT_FOUND', hint: `No product matches « ${ref} ».` } as const;
   if (res.results.length > 1) {
     const exact = res.results.find((r) => r.title.toLowerCase() === ref.toLowerCase());
     if (!exact)
       return {
         error: 'AMBIGUOUS',
         candidates: res.results.map((r) => ({ product_id: r.product_id, title: r.title })),
-        hint: 'Demande au vendeur lequel, ou rappelle l’outil avec le product_id.',
+        hint: 'Ask the vendor which one, or call the tool again with the product_id.',
       } as const;
     return ctx.core.getProduct(ctx.conversation.vendorId, exact.product_id, ctx.call);
   }
@@ -364,12 +382,13 @@ async function resolveProduct(ctx: ToolContext, ref: string) {
 const createProductDraft = tool({
   name: 'create_product_draft',
   description:
-    "Crée un brouillon de produit à partir des photos jointes au message du vendeur et de son texte (« Ajoute ces baskets à 20 000, 5 paires du 40 au 44 »). Rien n'est publié avant confirmation.",
+    'Creates a product draft from the photos attached to the vendor\'s message and their text ("Add these sneakers at 200, 5 pairs from 40 to 44"). Nothing is published before confirmation.',
   input: z.strictObject({ text: z.string().max(1000).optional() }),
   async run(p, ctx) {
     const extraction = await ctx.extractor.extract({
       imageKeys: ctx.imageKeys,
       text: p.text,
+      currency: ctx.profile.currency,
       vendorId: ctx.conversation.vendorId,
       conversationId: ctx.conversation.id,
     });
@@ -394,8 +413,8 @@ const createProductDraft = tool({
         .map((c, i) => ({ id: `${first.id}:${i}`, label: c }));
     else
       ctx.out.quickReplies = [
-        { id: 'draft_confirm', label: inEnglish(ctx) ? 'Confirm' : 'Valider' },
-        { id: 'draft_edit', label: inEnglish(ctx) ? 'Edit' : 'Modifier' },
+        { id: 'draft_confirm', label: label(ctx, CONFIRM) },
+        { id: 'draft_edit', label: label(ctx, EDIT) },
       ];
     return { draft, extraction, check_with_vendor: lowConfidenceFields(extraction) };
   },
@@ -403,7 +422,7 @@ const createProductDraft = tool({
 
 const answerDraftQuestion = tool({
   name: 'answer_draft_question',
-  description: 'Enregistre la réponse du vendeur à une question du brouillon.',
+  description: 'Records the vendor answer to a question of the draft.',
   input: z.strictObject({
     draft_id: z.uuid(),
     question_id: z.string(),
@@ -413,8 +432,8 @@ const answerDraftQuestion = tool({
     const answers = { ...(ctx.state.draftAnswers ?? {}), [p.question_id]: p.answer };
     ctx.state.draftAnswers = answers;
     ctx.out.quickReplies = [
-      { id: 'draft_confirm', label: inEnglish(ctx) ? 'Confirm' : 'Valider' },
-      { id: 'draft_edit', label: inEnglish(ctx) ? 'Edit' : 'Modifier' },
+      { id: 'draft_confirm', label: label(ctx, CONFIRM) },
+      { id: 'draft_edit', label: label(ctx, EDIT) },
     ];
     return { ok: true, draft_id: p.draft_id, answers };
   },
@@ -423,7 +442,7 @@ const answerDraftQuestion = tool({
 const confirmProductDraft = tool({
   name: 'confirm_product_draft',
   description:
-    'Publie le brouillon dans le catalogue. Seulement après que le vendeur a validé le résumé. mode="restock" ajoute le stock à un produit existant (target_product_id).',
+    'Publishes the draft in the catalog. Only after the vendor has confirmed the summary. mode="restock" adds the stock to an existing product (target_product_id).',
   input: z.strictObject({
     draft_id: z.uuid(),
     mode: z.enum(['new', 'restock']),
@@ -450,9 +469,9 @@ const confirmProductDraft = tool({
 const adjustStock = tool({
   name: 'adjust_stock',
   description:
-    'Change le stock d’une variante (« plus que 2 en 42 » : set_to=2, options {size:"42"} ; « +5 en 40 » : delta=5, reason="restock").',
+    'Changes the stock of a variant ("only 2 left in 42": set_to=2, options {size:"42"}; "+5 in 40": delta=5, reason="restock").',
   input: z.strictObject({
-    product_ref: z.string().describe('titre ou product_id'),
+    product_ref: z.string().describe('title or product_id'),
     options: z.record(z.string(), z.string()).optional(),
     set_to: z.number().int().min(0).optional(),
     delta: z.number().int().optional(),
@@ -460,7 +479,7 @@ const adjustStock = tool({
   }),
   async run(p, ctx) {
     if ((p.set_to === undefined) === (p.delta === undefined))
-      return { error: 'VALIDATION_FAILED', hint: 'Donne exactement un de set_to et delta.' };
+      return { error: 'VALIDATION_FAILED', hint: 'Give exactly one of set_to and delta.' };
     const product = await resolveProduct(ctx, p.product_ref);
     if ('error' in product) return product;
     const matches = product.variants.filter((v) =>
@@ -472,7 +491,7 @@ const adjustStock = tool({
       return {
         error: matches.length === 0 ? 'NOT_FOUND' : 'AMBIGUOUS',
         variants: product.variants.map((v) => ({ variant_id: v.id, options: v.options })),
-        hint: 'Précise la taille ou la couleur.',
+        hint: 'Specify the size or the color.',
       };
     const variant = matches[0] as (typeof matches)[number];
     const body =
@@ -505,7 +524,7 @@ const adjustStock = tool({
 
 export const UNDO_WINDOW_MS = 5 * 60_000;
 
-/** Records how to undo a risky change and offers the « Annuler » button. The undo itself runs in code. */
+/** Records how to undo a risky change and offers the « Undo » button. The undo itself runs in code. */
 function offerUndo(ctx: ToolContext, action: UndoAction) {
   const id = createHash('sha256')
     .update(JSON.stringify([ctx.call.requestId, action]))
@@ -516,12 +535,13 @@ function offerUndo(ctx: ToolContext, action: UndoAction) {
     id,
     expiresAt: new Date(Date.now() + UNDO_WINDOW_MS).toISOString(),
   };
-  ctx.out.quickReplies = [{ id: `undo:${id}`, label: inEnglish(ctx) ? 'Undo' : 'Annuler' }];
+  ctx.out.quickReplies = [{ id: `undo:${id}`, label: label(ctx, UNDO) }];
 }
 
 const updatePrice = tool({
   name: 'update_price',
-  description: 'Change le prix d’un produit (« la robe wax passe à 17 000 »).',
+  description:
+    'Changes the price of a product ("the wax dress is now 170"). The price is in minor units of the shop currency: 170.00 is 17000.',
   input: z.strictObject({ product_ref: z.string(), price: money }),
   async run(p, ctx) {
     const product = await resolveProduct(ctx, p.product_ref);
@@ -551,7 +571,7 @@ const updatePrice = tool({
 
 const listOrders = tool({
   name: 'list_orders',
-  description: 'Commandes du vendeur (« commandes du jour »).',
+  description: 'The vendor\'s orders ("today\'s orders").',
   input: z.strictObject({
     status: z.enum(['pending_payment', 'paid', 'fulfilled', 'cancelled', 'expired']).optional(),
     period: z.enum(['today', '7d']).optional(),
@@ -565,7 +585,7 @@ const listOrders = tool({
 
 const markFulfilled = tool({
   name: 'mark_fulfilled',
-  description: 'Marque une commande payée comme livrée ou expédiée (« A7K2 livrée »).',
+  description: 'Marks a paid order as delivered or shipped ("A7K2 delivered").',
   input: z.strictObject({ number: orderNumber }),
   async run(p, ctx) {
     const o = await ctx.core.fulfillOrder(
@@ -580,20 +600,18 @@ const markFulfilled = tool({
 
 const getMetrics = tool({
   name: 'get_metrics',
-  description: 'Ventes et commandes sur une période (« mes ventes de la semaine »).',
+  description: 'Sales and orders over a period ("my sales this week").',
   input: z.strictObject({ period: z.enum(['today', '7d', '30d']) }),
   async run(p, ctx) {
     const m = await ctx.core.getMetrics(ctx.conversation.vendorId, p.period, ctx.call);
-    ctx.out.amounts.add(m.revenue.xof);
-    ctx.out.amounts.add(m.revenue.sat);
+    rememberAmounts(ctx, m.revenue);
     return m;
   },
 });
 
 const setBotMode = tool({
   name: 'set_bot_mode',
-  description:
-    'Met en pause ou relance l’assistant de vente, pour toutes les discussions ou une seule.',
+  description: 'Pauses or resumes the sales assistant, for all conversations or a single one.',
   input: z.strictObject({
     scope: z.enum(['all', 'conversation']),
     mode: z.enum(['bot', 'paused']),
@@ -603,7 +621,7 @@ const setBotMode = tool({
     if (p.scope === 'conversation')
       return {
         error: 'NOT_SUPPORTED',
-        hint: 'Pour une seule discussion, le vendeur utilise le bouton « Reprendre la main » dans la boîte de réception.',
+        hint: 'For a single conversation, the vendor uses the "Take over" button in the inbox.',
       };
     await ctx.setBotMode(p.scope, p.mode, p.minutes);
     return { ok: true, mode: p.mode, minutes: p.minutes ?? null };
@@ -651,57 +669,66 @@ export function toolDefinitions(role: 'customer' | 'vendor'): LlmToolDef[] {
 /** What the model sees when core refuses (section 7.4, column "Agent"). */
 function describeCoreError(err: CoreError, ctx: ToolContext): Record<string, unknown> {
   const p = err.problem ?? {};
+  const vendorLang = langOfLocale(ctx.profile.locale);
   switch (err.code) {
     case 'OUT_OF_STOCK':
-      return { error: err.code, available: p.errors, hint: 'Propose une autre taille ou couleur.' };
+      return {
+        error: err.code,
+        available: p.errors,
+        hint: 'Suggest another size or color.',
+      };
     case 'PRICE_CHANGED':
       return {
         error: err.code,
         new_quote: p.quote,
-        hint: 'Annonce le nouveau total et redemande l’accord du client.',
+        hint: 'State the new total and ask the customer to agree again.',
       };
     case 'PAYMENT_UNAVAILABLE':
-    case 'RATE_UNAVAILABLE':
       ctx.out.handoff = {
         reason: 'payment_unavailable',
-        summary: `Paiement indisponible (${err.code}) pendant une commande.`,
+        summary: pick(vendorLang, {
+          en: `Payment unavailable (${err.code}) during an order.`,
+          fr: `Paiement indisponible (${err.code}) pendant une commande.`,
+        }),
       };
       return {
         error: err.code,
-        hint: 'Excuse-toi : le paiement est momentanément indisponible, le vendeur est prévenu.',
+        hint: 'Apologise: payment is temporarily unavailable and the vendor has been alerted.',
       };
     case 'TOO_MANY_PENDING_ORDERS':
       return {
         error: err.code,
-        hint: 'Explique qu’il y a déjà trop de commandes en attente de paiement pour ce client.',
+        hint: 'Explain that this customer already has too many orders waiting for payment.',
       };
     case 'VALIDATION_FAILED':
       return {
         error: err.code,
         details: p.errors ?? p.detail,
-        hint: 'Demande au client l’information manquante.',
+        hint: 'Ask the customer for the missing information.',
       };
     case 'NOT_FOUND':
-      return { error: err.code, hint: 'Introuvable. Vérifie la référence avec le client.' };
+      return { error: err.code, hint: 'Not found. Check the reference with the customer.' };
     case 'STORE_PAUSED':
-      return { error: err.code, hint: 'La boutique ne prend pas de commandes pour le moment.' };
+      return { error: err.code, hint: 'The shop is not taking orders at the moment.' };
     case 'ORDERS_NOT_OPEN':
       ctx.out.handoff = {
         reason: 'payment_unavailable',
-        summary: 'Un client voulait commander, mais aucun portefeuille n’est lié à la boutique.',
+        summary: pick(vendorLang, {
+          en: 'A customer wanted to order, but the shop cannot take payments yet (Stripe payouts are not set up).',
+          fr: 'Un client voulait commander, mais la boutique ne peut pas encore encaisser (versements Stripe non configurés).',
+        }),
       };
       return {
         error: err.code,
-        hint: 'La boutique ne prend pas encore de commandes en ligne. Réponds aux questions, et dis que le vendeur est prévenu et va recontacter le client.',
+        hint: 'The shop does not take online orders yet. Answer questions, and say that the vendor has been alerted and will contact the customer.',
       };
     default:
       return {
         error: err.code,
-        hint: 'Erreur technique. Ne promets rien ; propose de passer la main au vendeur.',
+        hint: 'Technical error. Promise nothing; offer to hand over to the vendor.',
       };
   }
 }
-
 export interface ToolOutcome {
   name: string;
   arguments: Record<string, unknown>;
@@ -734,14 +761,19 @@ export async function runTool(
   try {
     const result = await spec.run(parsed.data, ctx);
     const failed = typeof result === 'object' && result !== null && 'error' in result;
-    return { name, arguments: input, ok: !failed, result: JSON.stringify(result) };
+    return {
+      name,
+      arguments: input,
+      ok: !failed,
+      result: JSON.stringify(withDisplay(result, ctx.profile.locale)),
+    };
   } catch (err) {
     if (err instanceof CoreError)
       return {
         name,
         arguments: input,
         ok: false,
-        result: JSON.stringify(describeCoreError(err, ctx)),
+        result: JSON.stringify(withDisplay(describeCoreError(err, ctx), ctx.profile.locale)),
       };
     throw err;
   }

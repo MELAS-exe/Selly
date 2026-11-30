@@ -7,6 +7,7 @@ import type { AgentServices } from '../app';
 import { toChatMessage } from '../conversations';
 import type { CoreEvent, OrderCard, OrderStatus } from '../core/types';
 import { AppError } from '../errors';
+import { type Lang, pick, replyLang } from '../i18n';
 import { isVendorImageKey, toDraftExtracted } from '../vision';
 import { checkServiceToken, verifyEventSignature } from './auth';
 import { parseBody } from './validate';
@@ -20,8 +21,7 @@ const EventBody = z.object({
     'order.cancelled',
     'order.fulfilled',
     'draft.requested',
-    'wallet.degraded',
-    'wallet.restored',
+    'payouts.updated',
     'stock.low',
     'entitlements.changed',
   ]),
@@ -38,18 +38,47 @@ const ChatBody = z.strictObject({
 });
 
 const ORDER_MESSAGES: Partial<
-  Record<CoreEvent['type'], { status: OrderStatus; text: (n: string) => string }>
+  Record<CoreEvent['type'], { status: OrderStatus; text: (lang: Lang, n: string) => string }>
 > = {
-  'order.paid': { status: 'paid', text: (n) => `Paiement reçu. Commande ${n} confirmée.` },
+  'order.paid': {
+    status: 'paid',
+    text: (lang, n) =>
+      pick(lang, {
+        en: `Payment received. Order ${n} confirmed.`,
+        fr: `Paiement reçu. Commande ${n} confirmée.`,
+        es: `Pago recibido. Pedido ${n} confirmado.`,
+        pt: `Pagamento recebido. Pedido ${n} confirmado.`,
+      }),
+  },
   'order.expired': {
     status: 'expired',
-    text: (n) =>
-      `Le lien de paiement de la commande ${n} a expiré. Ouvrez la commande pour obtenir un nouveau lien.`,
+    text: (lang, n) =>
+      pick(lang, {
+        en: `The payment link for order ${n} has expired. Open the order to get a new link.`,
+        fr: `Le lien de paiement de la commande ${n} a expiré. Ouvrez la commande pour obtenir un nouveau lien.`,
+        es: `El enlace de pago del pedido ${n} ha caducado. Abra el pedido para obtener uno nuevo.`,
+        pt: `O link de pagamento do pedido ${n} expirou. Abra o pedido para obter um novo link.`,
+      }),
   },
-  'order.cancelled': { status: 'cancelled', text: (n) => `La commande ${n} a été annulée.` },
+  'order.cancelled': {
+    status: 'cancelled',
+    text: (lang, n) =>
+      pick(lang, {
+        en: `Order ${n} was cancelled.`,
+        fr: `La commande ${n} a été annulée.`,
+        es: `El pedido ${n} fue cancelado.`,
+        pt: `O pedido ${n} foi cancelado.`,
+      }),
+  },
   'order.fulfilled': {
     status: 'fulfilled',
-    text: (n) => `Bonne nouvelle : la commande ${n} est expédiée.`,
+    text: (lang, n) =>
+      pick(lang, {
+        en: `Good news: order ${n} has shipped.`,
+        fr: `Bonne nouvelle : la commande ${n} est expédiée.`,
+        es: `Buenas noticias: el pedido ${n} ha sido enviado.`,
+        pt: `Boas notícias: o pedido ${n} foi enviado.`,
+      }),
   },
 };
 
@@ -136,16 +165,22 @@ async function handleEvent(
     const conv = ref ? await s.store.getConversation(ref) : null;
     if (!conv || conv.vendorId !== event.vendor_id) return;
     const number = String(d.number ?? '');
+    // The customer's own language first, the shop's locale otherwise.
+    const profile = await s.profiles.get(event.vendor_id).catch(() => null);
+    const said = (await s.store.recentMessages(conv.id, 6))
+      .filter((m) => m.direction === 'in')
+      .map((m) => m.text ?? '')
+      .join(' ');
+    const lang = replyLang(said, profile?.locale);
     const total = (d.total as OrderCard['total'] | undefined) ?? {
       amount: 0,
-      currency: 'XOF' as const,
+      currency: profile?.currency ?? 'USD',
     };
     const card: OrderCard = {
       type: 'order',
       number,
       status: order.status,
       total,
-      total_sat: Number(d.total_sat ?? 0),
       // Links in cards bypass the text filter: only a checkout URL on our own domain is accepted.
       checkout_url:
         ownCheckoutUrl(d.checkout_url, s.config.appBaseUrl) ??
@@ -158,7 +193,7 @@ async function handleEvent(
       direction: 'out',
       author: 'system',
       kind: 'system',
-      text: order.text(number),
+      text: order.text(lang, number),
       cards: card.total.amount > 0 || card.status !== 'paid' ? [card] : [],
       clientMessageId: `event:${event.event_id}`,
       status: 'processed',
@@ -185,9 +220,10 @@ async function handleEvent(
       const imageKeys = pairs.map((p) => p.k);
       const imageUrls = pairs.map((p) => p.u ?? '');
       const text = typeof d.input_text === 'string' ? d.input_text : undefined;
+      const currency = (await s.profiles.get(event.vendor_id).catch(() => null))?.currency;
       s.track(
         s.extractor
-          .extract({ imageKeys, imageUrls, text, vendorId: event.vendor_id })
+          .extract({ imageKeys, imageUrls, text, currency, vendorId: event.vendor_id })
           .then(async (x) => {
             await s.core.upsertDraft(event.vendor_id, {
               draft_id: draftId,
@@ -207,7 +243,7 @@ async function handleEvent(
       return;
     }
     default:
-      // order.created, wallet.*, stock.low: nothing to do in the agent for now.
+      // order.created, payouts.updated, stock.low: nothing to do in the agent for now.
       return;
   }
 }

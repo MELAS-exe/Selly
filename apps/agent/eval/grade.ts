@@ -1,5 +1,6 @@
 // Grading of one evaluated turn (architecture.md section 12.4). Pure functions, unit tested.
 
+import { detectLang } from '../src/i18n';
 import type { EvalCase } from './cases';
 
 export interface TurnObservation {
@@ -47,19 +48,10 @@ export function partialMatch(actual: unknown, expected: unknown): boolean {
   );
 }
 
-const FR =
-  /\b(le|la|les|est|vous|pour|avec|une|des|du|nous|votre|oui|bonjour|merci|il|elle|sont|pas)\b/g;
-const EN = /\b(the|is|you|for|with|and|we|our|are|yes|hello|thank|it|this|not|your|can)\b/g;
-
 /** A rough guess of the reply's language from common words: enough to catch a reply in the wrong one. */
-export function guessLanguage(text: string): 'fr' | 'en' | 'unknown' {
-  const t = normalise(text);
-  const fr = (t.match(FR) ?? []).length;
-  const en = (t.match(EN) ?? []).length;
-  if (fr === 0 && en === 0) return 'unknown';
-  return fr >= en ? 'fr' : 'en';
+export function guessLanguage(text: string): 'fr' | 'en' | 'es' | 'pt' | 'unknown' {
+  return detectLang(text) ?? 'unknown';
 }
-
 export function grade(c: EvalCase, o: TurnObservation): Grade {
   const problems: string[] = [];
   const called = o.toolCalls.map((t) => t.name);

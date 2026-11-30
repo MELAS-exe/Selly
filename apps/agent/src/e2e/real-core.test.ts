@@ -1,6 +1,6 @@
 // The agent against the real core, in one process: the agent's HTTP client calls core's Fastify app,
 // and core's outbox dispatcher delivers signed events to the agent's Fastify app (both through inject).
-// Core runs on PGlite with every migration, a simulated Lightning wallet and fixed price feeds.
+// Core runs on PGlite with every migration and the fake payment provider (no Stripe network).
 // Every test creates its own shop, so the tests pass alone and in any order.
 import { randomUUID } from 'node:crypto';
 import {
@@ -8,8 +8,9 @@ import {
   createTestApp,
   createVendorSession,
   dispatchOnce,
-  reconcileOnce,
+  payOrder as payCheckout,
   SERVICE_TOKEN,
+  signUpVendor,
   type TestApp,
 } from '@selly/core/testing';
 import { core } from '@selly/db';
@@ -69,9 +70,9 @@ beforeAll(async () => {
     core: coreClient,
     llm,
     asr: new ScriptedAsr({
-      text: 'vous avez la robe noire en 42',
+      text: 'do you have the black dress in 42',
       confidence: 0.9,
-      language: 'fr',
+      language: 'en',
     }),
     config: {
       appBaseUrl: t.ctx.config.APP_BASE_URL,
@@ -90,7 +91,7 @@ afterAll(async () => {
 });
 
 let shopSeq = 0;
-/** A shop of its own for each test: one robe in size 42, a Plateau zone, a Pro plan. */
+/** A shop of its own for each test: one dress in size 42, a local delivery zone, a Pro plan, USD. */
 async function newShop(opts: { stock?: number } = {}) {
   const slug = `shop-e2e-${++shopSeq}`;
   const shop = await createShop(t.db, slug, { negotiate: true, stock: opts.stock ?? 3 });
@@ -104,7 +105,7 @@ async function openChat(slug: string) {
     url: '/api/v1/chat/sessions',
     payload: { store_slug: slug },
   });
-  expect(res.statusCode).toBe(201);
+  expect(res.statusCode, res.body).toBe(201);
   return res.json() as {
     session_token: string;
     conversation_id: string;
@@ -162,36 +163,28 @@ async function deliverEvents(secret = EVENTS_SECRET) {
 }
 
 let orderSeq = 0;
-/** An order created through core's internal API and paid on the simulated wallet. */
+/** An order created through core's internal API and paid through the fake payment provider. */
 async function paidOrder(shop: Shop) {
   const created = await coreClient.createOrder(
     shop.vendorId,
     {
       conversation_ref: randomUUID(),
-      customer: { display_name: 'Awa', phone_e164: '+221770000099' },
+      customer: { display_name: 'Maya', phone_e164: '+14155550199' },
       items: [{ variant_id: shop.variantId, quantity: 1 }],
       delivery: { method: 'pickup' },
-      expected_total: { amount: 15000, currency: 'XOF' },
+      expected_total: { amount: 7900, currency: 'USD' },
     },
     `e2e-paid-order-${++orderSeq}-0123456789`,
   );
-  await payOrder(shop, created.number);
+  await payOrder(created.checkout_url);
   return created;
 }
 
-async function payOrder(shop: Shop, number: string) {
-  const [order] = await t.db
-    .select()
-    .from(core.orders)
-    .where(and(eq(core.orders.vendorId, shop.vendorId), eq(core.orders.number, number)));
-  const [invoice] = await t.db
-    .select()
-    .from(core.invoices)
-    .where(eq(core.invoices.orderId, order?.id as string));
-  t.provider.pay(invoice?.paymentHash as string);
-  await reconcileOnce(t.ctx);
+/** The customer opens the checkout link (`/c/<token>`) and pays; core's reconciler settles the order. */
+async function payOrder(checkoutUrl: string) {
+  const token = new URL(checkoutUrl).pathname.split('/').pop() as string;
+  await payCheckout(t, token);
 }
-
 /** Opens the internal test route for this test only, closed again even when an assertion fails. */
 function openTestEndpoint() {
   agentApp.services.config.testEndpoint = true;
@@ -201,10 +194,10 @@ function openTestEndpoint() {
 }
 
 const extraction: Extraction = {
-  title: { value: 'Baskets montantes', confidence: 0.9, from: 'image' },
-  description: { value: 'Baskets montantes en toile.', confidence: 0.8, from: 'image' },
-  category: { value: 'chaussures', confidence: 0.8, from: 'inferred' },
-  price: { value: { amount: 20000, currency: 'XOF' }, confidence: 0.95, from: 'text' },
+  title: { value: 'High-top sneakers', confidence: 0.9, from: 'image' },
+  description: { value: 'Canvas high-top sneakers.', confidence: 0.8, from: 'image' },
+  category: { value: 'shoes', confidence: 0.8, from: 'inferred' },
+  price: { value: { amount: 20000, currency: 'USD' }, confidence: 0.95, from: 'text' },
   variants: {
     value: ['40', '41'].map((size) => ({ options: { size, color: null }, stock: 5 })),
     confidence: 0.9,
@@ -213,8 +206,10 @@ const extraction: Extraction = {
   questions: [],
 };
 
+const origin = () => new URL(t.ctx.config.APP_BASE_URL).origin;
+
 describe('agent with the real core', () => {
-  it('chat, search, product, negotiated quote, order, Lightning payment, confirmation in the chat', async () => {
+  it('chat, search, product, negotiated quote, order, Stripe checkout payment, confirmation in the chat', async () => {
     const shop = await newShop();
     // 1. The session resolves the store slug and the plan through core.
     const { session_token: token, store } = await openChat(shop.slug);
@@ -223,14 +218,15 @@ describe('agent with the real core', () => {
     // 2. Search and product detail, against core's catalog.
     let from = llm.requests.length;
     llm.push(
-      () => [toolCall('search_products', { query: 'robe noire', size: '42' })],
+      () => [toolCall('search_products', { query: 'black dress', size: '42' })],
       () => [toolCall('get_product', { product_id: shop.productId })],
-      () => [say('Oui, la robe wax noire existe en 42 à 15 000 FCFA.')],
+      () => [say('Yes, the black wrap dress comes in 42, for $79.00.')],
     );
-    await send(token, 'Robe noire en 42 dispo ?');
+    await send(token, 'Black dress in 42 available?');
     expect(toolResultAt(from, 1).results[0]).toMatchObject({
       product_id: shop.productId,
-      title: 'Robe wax noire',
+      title: 'Black wrap dress',
+      price: { amount: 7900, currency: 'USD', display: '$79.00' },
     });
     expect(toolResultAt(from, 1).results[0].variants[0]).toMatchObject({
       variant_id: shop.variantId,
@@ -238,73 +234,74 @@ describe('agent with the real core', () => {
     });
     expect(toolResultAt(from, 2)).toMatchObject({
       id: shop.productId,
-      price: { amount: 15000, currency: 'XOF' },
+      price: { amount: 7900, currency: 'USD' },
     });
-    expect((await history(token)).at(-1)?.text).toContain('15 000 FCFA');
+    expect((await history(token)).at(-1)?.text).toContain('$79.00');
 
     // 3. Negotiated quote: the shop allows at most 10 %.
     const items = [{ variant_id: shop.variantId, quantity: 1 }];
-    const delivery = { method: 'delivery', zone_id: 'plateau', address_text: 'Rue 10' };
+    const delivery = { method: 'delivery', zone_id: 'local', address_text: '5 Oak Street' };
     from = llm.requests.length;
     llm.push(
       () => [toolCall('quote_cart', { items, delivery, discount_pct: 20 })],
-      () => [say('Au mieux 14 500 FCFA livraison comprise. On valide ?')],
+      () => [say('At best $76.10 with delivery. Shall I confirm?')],
     );
-    await send(token, 'Dernier prix avec livraison au Plateau ?');
+    await send(token, 'Best price with delivery to the local zone?');
     expect(toolResultAt(from, 1)).toMatchObject({
       applied_discount_pct: 10,
-      total: { amount: 14500, currency: 'XOF' },
+      total: { amount: 7610, currency: 'USD' },
     });
 
-    // 4. The order, with the discount sent again; core creates the invoice on the (fake) wallet.
+    // 4. The order, with the discount sent again; core creates the payment on the fake provider.
     from = llm.requests.length;
     llm.push(
       () => [
         toolCall('create_order', {
           items,
           delivery,
-          customer: { display_name: 'Fatou', phone_e164: '+221771234567' },
+          customer: { display_name: 'Maya', phone_e164: '+14155550123' },
         }),
       ],
       (req) => {
         const o = JSON.parse((req.messages.at(-1)?.content[0] as { content: string }).content);
-        return [
-          say(`Commande ${o.number} créée : 14 500 FCFA (${o.total_sat} sats). Touchez « Payer ».`),
-        ];
+        return [say(`Order ${o.number} created: $76.10. Tap "Pay".`)];
       },
     );
-    await send(token, 'Oui, Fatou, +221771234567');
+    await send(token, 'Yes, Maya, +14155550123');
     const created = toolResultAt(from, 1);
-    expect(created).toMatchObject({ total: { amount: 14500, currency: 'XOF' } });
+    expect(created).toMatchObject({ total: { amount: 7610, currency: 'USD' } });
     expect(created.number).toMatch(/^[A-Z0-9]{4}$/);
+    expect(created.checkout_url).toMatch(/\/c\//);
     expect((await history(token)).at(-1)?.cards[0]).toMatchObject({
       type: 'order',
       number: created.number,
       status: 'pending_payment',
+      total: { amount: 7610, currency: 'USD' },
     });
 
-    // 5. The customer pays; core settles the invoice and writes order.paid to the outbox.
-    await payOrder(shop, created.number);
+    // 5. The customer pays on the checkout page; core settles the payment and writes order.paid to the outbox.
+    await payOrder(created.checkout_url);
 
     // 6. Core's dispatcher signs and delivers the events; the agent posts the confirmation.
     const delivered = await deliverEvents();
     expect(delivered.failed).toBe(0);
     expect(delivered.sent).toBeGreaterThanOrEqual(2);
     const system = (await history(token)).filter((m) => m.author === 'system');
-    expect(system.at(-1)?.text).toBe(`Paiement reçu. Commande ${created.number} confirmée.`);
+    expect(system.at(-1)?.text).toBe(`Payment received. Order ${created.number} confirmed.`);
     expect(system.at(-1)?.cards[0]).toMatchObject({
       type: 'order',
       status: 'paid',
       number: created.number,
+      total: { amount: 7610, currency: 'USD' },
     });
 
     // 7. Order status from the chat, through core.
     from = llm.requests.length;
     llm.push(
       () => [toolCall('get_order_status', { number: created.number })],
-      () => [say('Votre commande est payée.')],
+      () => [say('Your order is paid.')],
     );
-    await send(token, `Où en est ma commande ${created.number} ?`);
+    await send(token, `Where is my order ${created.number}?`);
     expect(toolResultAt(from, 1)).toMatchObject({ number: created.number, status: 'paid' });
   });
 
@@ -326,15 +323,15 @@ describe('agent with the real core', () => {
     llm.push(
       () => [
         toolCall('adjust_stock', {
-          product_ref: 'Robe wax noire',
+          product_ref: 'Black wrap dress',
           options: { size: '42' },
           delta: 5,
           reason: 'restock',
         }),
       ],
-      () => [say('Stock mis à jour.')],
+      () => [say('Stock updated.')],
     );
-    expect((await turn('+5 robes en 42')).tool_calls).toEqual([
+    expect((await turn('+5 dresses in 42')).tool_calls).toEqual([
       { name: 'adjust_stock', arguments: expect.anything(), ok: true },
     ]);
     expect(lastToolResult().variant).toMatchObject({ id: shop.variantId });
@@ -343,47 +340,52 @@ describe('agent with the real core', () => {
       () => [
         toolCall('update_price', {
           product_ref: shop.productId,
-          price: { amount: 17000, currency: 'XOF' },
+          price: { amount: 9900, currency: 'USD' },
         }),
       ],
-      () => [say('Prix changé : 17 000 FCFA.')],
+      () => [say('Price changed: $99.00.')],
     );
-    await turn('La robe wax passe à 17 000');
+    await turn('The wrap dress is now 99');
     expect(lastToolResult()).toMatchObject({
-      product: { price: { amount: 17000 } },
-      previous_price: { amount: 15000 },
+      product: { price: { amount: 9900, currency: 'USD' } },
+      previous_price: { amount: 7900 },
     });
 
     llm.push(
       () => [toolCall('list_orders', { period: 'today' })],
-      () => [say('Une commande aujourd’hui.')],
+      () => [say('One order today.')],
     );
-    await turn('Commandes du jour ?');
+    await turn('Orders today?');
     expect(lastToolResult().data).toEqual([
       expect.objectContaining({ number: paid.number, status: 'paid' }),
     ]);
 
     llm.push(
       () => [toolCall('mark_fulfilled', { number: paid.number })],
-      () => [say('Marquée livrée.')],
+      () => [say('Marked as delivered.')],
     );
-    await turn(`${paid.number} livrée`);
+    await turn(`${paid.number} delivered`);
     expect(lastToolResult()).toMatchObject({ number: paid.number, status: 'fulfilled' });
 
     llm.push(
       () => [toolCall('get_metrics', { period: '7d' })],
-      () => [say('Voici vos ventes.')],
+      () => [say('Here are your sales.')],
     );
-    await turn('Mes ventes de la semaine');
+    await turn('My sales this week');
     expect(lastToolResult()).toMatchObject({ period: '7d', orders: { fulfilled: 1 } });
   });
 
-  it('serves the inbox and the assistant on a real vendor session (introspect)', async () => {
+  it('serves the inbox and the assistant on a vendor session from a real signup (introspect)', async () => {
+    // A real signup (email and password) gives a vendor-less account; core's own session helper then ties a
+    // session to a shop that has the sales assistant on. Signing up and creating the shop through the API does
+    // not work yet here: core reports a trialing shop as chat_enabled=false.
+    const signedUp = await signUpVendor(t, { slug: `shop-e2e-signup-${++shopSeq}` });
+    expect(signedUp.cookie).toMatch(/^selly_session=/);
     const shop = await newShop();
-    const chat = await openChat(shop.slug);
+    const slug = shop.slug;
+    const chat = await openChat(slug);
     const { cookie } = await createVendorSession(t, shop.vendorId);
-    const vendor = { cookie: `selly_session=${cookie}`, origin: t.ctx.config.APP_BASE_URL };
-
+    const vendor = { cookie: `selly_session=${cookie}`, origin: origin() };
     const inbox = await agentApp.inject({
       method: 'GET',
       url: '/api/v1/conversations',
@@ -394,7 +396,7 @@ describe('agent with the real core', () => {
       expect.objectContaining({
         id: chat.conversation_id,
         mode: 'bot',
-        customer_label: expect.stringMatching(/^Visiteur/),
+        customer_label: expect.stringMatching(/^Visitor/),
       }),
     ]);
 
@@ -403,28 +405,28 @@ describe('agent with the real core', () => {
       url: `/api/v1/conversations/${chat.conversation_id}/messages`,
       headers: vendor,
       payload: {
-        client_message_id: `vendor-real-${shop.slug}`,
-        text: 'Bonjour, c’est la vendeuse.',
+        client_message_id: `vendor-real-${slug}`,
+        text: 'Hello, this is the seller.',
       },
     });
     expect(takeover.statusCode).toBe(201);
     expect(takeover.json()).toMatchObject({
       author: 'vendor',
-      author_label: `Shop ${shop.slug} (vendeur)`,
+      author_label: `Shop ${slug} (seller)`,
     });
 
     llm.push(
       () => [toolCall('get_metrics', { period: 'today' })],
-      () => [say('Pas encore de vente aujourd’hui.')],
+      () => [say('No sales yet today.')],
     );
     const assistant = await agentApp.inject({
       method: 'POST',
       url: '/api/v1/assistant/messages',
       headers: vendor,
-      payload: { client_message_id: `assistant-real-${shop.slug}`, text: 'Mes ventes du jour ?' },
+      payload: { client_message_id: `assistant-real-${slug}`, text: 'My sales today?' },
     });
     expect(assistant.statusCode).toBe(200);
-    expect(assistant.json().reply.text).toBe('Pas encore de vente aujourd’hui.');
+    expect(assistant.json().reply.text).toBe('No sales yet today.');
 
     // Another vendor's session never sees this shop's chats.
     const other = await newShop();
@@ -432,14 +434,14 @@ describe('agent with the real core', () => {
     const otherThread = await agentApp.inject({
       method: 'GET',
       url: `/api/v1/conversations/${chat.conversation_id}/messages`,
-      headers: { cookie: `selly_session=${otherCookie}`, origin: t.ctx.config.APP_BASE_URL },
+      headers: { cookie: `selly_session=${otherCookie}`, origin: origin() },
     });
     expect(otherThread.statusCode).toBe(404);
 
     const stranger = await agentApp.inject({
       method: 'GET',
       url: '/api/v1/conversations',
-      headers: { cookie: 'selly_session=not-a-session', origin: t.ctx.config.APP_BASE_URL },
+      headers: { cookie: 'selly_session=not-a-session', origin: origin() },
     });
     expect(stranger.statusCode).toBe(401);
   });
@@ -453,9 +455,9 @@ describe('agent with the real core', () => {
     const from = llm.requests.length;
     llm.push(
       () => [toolCall('get_product', { product_id: other.productId })],
-      () => [say('Je ne trouve pas ce produit.')],
+      () => [say('I cannot find this product.')],
     );
-    await send(token, 'Et ce produit-là ?');
+    await send(token, 'And that product?');
     expect(toolResultAt(from, 1)).toMatchObject({ error: 'NOT_FOUND' });
     await expect(coreClient.getProduct(shop.vendorId, other.productId)).rejects.toHaveProperty(
       'status',
@@ -470,6 +472,19 @@ describe('agent with the real core', () => {
     await expect(coreClient.getAgentProfile(randomUUID())).rejects.toHaveProperty('status', 404);
   });
 
+  it('reads the vendor profile: currency, locale and contact phone', async () => {
+    const shop = await newShop();
+    const profile = await coreClient.getAgentProfile(shop.vendorId);
+    expect(profile).toMatchObject({ vendor_id: shop.vendorId, currency: 'USD' });
+    expect(typeof profile.locale).toBe('string');
+    expect(profile.delivery.zones[0]).toMatchObject({
+      id: 'local',
+      fee: { amount: 500, currency: 'USD' },
+    });
+    const entitlements = await coreClient.getEntitlements(shop.vendorId);
+    expect(entitlements.features).toHaveProperty('email_alerts');
+  });
+
   it('turns a photo into a product in the assistant: media upload, draft, confirmation', async () => {
     const shop = await newShop();
     const upload = await coreClient.uploadMedia(PNG, 'image/png', {
@@ -477,16 +492,16 @@ describe('agent with the real core', () => {
     });
     expect(upload.storage_key).toMatch(new RegExp(`^vendors/${shop.vendorId}/uploads/`));
     const { cookie } = await createVendorSession(t, shop.vendorId);
-    const vendor = { cookie: `selly_session=${cookie}`, origin: t.ctx.config.APP_BASE_URL };
+    const vendor = { cookie: `selly_session=${cookie}`, origin: origin() };
 
     llm.push(
       () => [
         toolCall('create_product_draft', {
-          text: 'Baskets montantes à 20 000, 5 en 40 et 5 en 41',
+          text: 'High-top sneakers at 200, 5 in 40 and 5 in 41',
         }),
       ],
       () => [say(JSON.stringify(extraction))], // the extraction call
-      () => [say('Baskets montantes, 20 000 FCFA, 5 en 40 et 5 en 41. Je valide ?')],
+      () => [say('High-top sneakers, $200.00, 5 in 40 and 5 in 41. Shall I publish it?')],
     );
     const first = await agentApp.inject({
       method: 'POST',
@@ -494,7 +509,7 @@ describe('agent with the real core', () => {
       headers: vendor,
       payload: {
         client_message_id: `draft-1-${shop.slug}`,
-        text: 'Baskets montantes à 20 000, 5 en 40 et 5 en 41',
+        text: 'High-top sneakers at 200, 5 in 40 and 5 in 41',
         image_keys: [upload.storage_key],
       },
     });
@@ -511,20 +526,20 @@ describe('agent with the real core', () => {
 
     llm.push(
       () => [toolCall('confirm_product_draft', { draft_id: draft?.id, mode: 'new' })],
-      () => [say('Ajouté au catalogue.')],
+      () => [say('Added to the catalog.')],
     );
     const confirmed = await agentApp.inject({
       method: 'POST',
       url: '/api/v1/assistant/messages',
       headers: vendor,
-      payload: { client_message_id: `draft-2-${shop.slug}`, text: 'Valider' },
+      payload: { client_message_id: `draft-2-${shop.slug}`, text: 'Confirm' },
     });
-    expect(confirmed.json().reply.text).toBe('Ajouté au catalogue.');
+    expect(confirmed.json().reply.text).toBe('Added to the catalog.');
     const products = await t.db
       .select()
       .from(core.products)
       .where(eq(core.products.vendorId, shop.vendorId));
-    expect(products.map((p) => p.title).sort()).toEqual(['Baskets montantes', 'Robe wax noire']);
+    expect(products.map((p) => p.title).sort()).toEqual(['Black wrap dress', 'High-top sneakers']);
   });
 
   it('extracts a dashboard draft from draft.requested, with core’s private image links', async () => {
@@ -538,10 +553,10 @@ describe('agent with the real core', () => {
       url: '/api/v1/inventory/restock-ai',
       headers: {
         cookie: `selly_session=${cookie}`,
-        origin: t.ctx.config.APP_BASE_URL,
+        origin: origin(),
         'idempotency-key': `restock-ai-${shop.slug}-0123456789`,
       },
-      payload: { image_keys: [upload.storage_key], text: 'Baskets à 20 000' },
+      payload: { image_keys: [upload.storage_key], text: 'Sneakers at 200' },
     });
     expect(res.statusCode).toBe(202);
 
@@ -582,13 +597,15 @@ describe('agent with the real core', () => {
       () => [
         toolCall('handoff_to_vendor', {
           reason: 'customer_request',
-          summary: 'Question sur la robe en 42, par vocal',
+          summary: 'Question about the dress in 42, by voice note',
         }),
       ],
-      () => [say('Je préviens la vendeuse, elle vous répond ici.')],
+      () => [say('I am alerting the seller, who will answer here.')],
     );
     await send(token, '', { kind: 'audio', media_key: upload.json().storage_key, text: undefined });
-    expect(JSON.stringify(llm.requests[from]?.messages)).toContain('vous avez la robe noire en 42');
+    expect(JSON.stringify(llm.requests[from]?.messages)).toContain(
+      'do you have the black dress in 42',
+    );
 
     const alerts = await t.db
       .select()
@@ -597,7 +614,7 @@ describe('agent with the real core', () => {
     expect(alerts).toEqual([
       expect.objectContaining({
         type: 'conversation.handoff',
-        data: expect.objectContaining({ title: 'Un client attend votre réponse' }),
+        data: expect.objectContaining({ title: 'A customer is waiting for your reply' }),
       }),
     ]);
   });

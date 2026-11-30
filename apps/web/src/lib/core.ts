@@ -1,8 +1,13 @@
 // Server components only: never import this file from a 'use client' module.
 import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
-import type { CheckoutView, ProductDetail, ProductSummary, StorePage } from './types';
-import type { PlansResponse } from './vendor-types';
+import type {
+  CheckoutView,
+  ProductDetail,
+  ProductSummary,
+  PublicPlansResponse,
+  StorePage,
+} from './types';
 
 // Server components call core directly. The browser goes through the /api/v1 rewrites in next.config.ts.
 const CORE_URL = process.env.CORE_URL ?? 'http://localhost:4000';
@@ -65,8 +70,9 @@ export const searchProducts = (slug: string, query: { q?: string; category?: str
 export const getProduct = (slug: string, product: string) =>
   storefront<ProductDetail>(`/api/v1/stores/${enc(slug)}/products/${enc(product)}`);
 
-// Pricing: prices live in the database and the rate moves, so the pricing page asks core every 5 minutes.
-export const getPlans = () => get<PlansResponse>('/api/v1/plans', { next: { revalidate: 300 } });
+// Pricing: prices live in the database, so the pricing page asks core every 5 minutes.
+export const getPlans = () =>
+  get<PublicPlansResponse>('/api/v1/plans', { next: { revalidate: 300 } });
 
 // Checkout: never cached.
 export const getCheckout = (token: string) =>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { setup } from '../test-helpers';
-import { asksForHuman, claimsOrder, negotiates, totalsIn } from './intents';
+import { asksForHuman, claimsOrder, negotiates } from './intents';
+import { totalsIn } from './money';
 import { salvageTextToolCalls } from './openai-compatible';
 import { say } from './scripted';
 
@@ -12,12 +13,16 @@ describe('what the customer asks for', () => {
       'Passez-moi Awa svp',
       'Vous êtes un robot ? Je veux un humain',
       'I want to talk to the owner',
+      'Can I speak to a real person?',
+      'Quiero hablar con el vendedor',
+      'Preciso falar com o dono',
     ])
       expect(asksForHuman(t), t).toBe(true);
     for (const t of [
-      'Le vendeur livre à Thiès ?',
+      'Le vendeur livre en banlieue ?',
       'Passez-moi le prix du sac',
       'Robe noire en 42 dispo ?',
+      'Does the seller deliver to the suburbs?',
     ])
       expect(asksForHuman(t), t).toBe(false);
   });
@@ -28,22 +33,31 @@ describe('what the customer asks for', () => {
       'Faites-moi la robe à 10 000',
       'Si je prends 2 paires vous faites une remise ?',
       'Vous pouvez baisser un peu le sac ?',
-      'Wàññil ma tuuti ci boubou bi',
+      'What is your best price for the bag?',
+      'Can you do the dress for 100?',
+      '¿Me hace un descuento?',
+      'Qual é o último preço?',
     ])
       expect(negotiates(t), t).toBe(true);
-    for (const t of ['C’est combien la robe wax ?', 'Livraison à Thiès possible ?'])
+    for (const t of [
+      'C’est combien la robe wax ?',
+      'Livraison en banlieue possible ?',
+      'How much is the dress?',
+    ])
       expect(negotiates(t), t).toBe(false);
   });
 });
 
 describe('what the reply claims', () => {
   it('sees an order claimed in words and a total', () => {
-    expect(claimsOrder('Commande créée avec succès. Total 15 000 FCFA.')).toBe(true);
+    expect(claimsOrder('Commande créée avec succès. Total $150.00.')).toBe(true);
     expect(claimsOrder('Votre commande a été enregistrée.')).toBe(true);
+    expect(claimsOrder('Your order is confirmed.')).toBe(true);
+    expect(claimsOrder('Su pedido fue creado.')).toBe(true);
     expect(claimsOrder('Souhaitez-vous passer la commande ?')).toBe(false);
-    expect(totalsIn('Le total de votre commande est de 20 000 FCFA.')).toEqual([20000]);
-    expect(totalsIn('Total : 16 000 FCFA (27 103 sats).')).toEqual([16000]);
-    expect(totalsIn('La robe coûte 15 000 FCFA.')).toEqual([]);
+    expect(totalsIn('Le total de votre commande est de 200,00 $.', 'USD')).toEqual([20000]);
+    expect(totalsIn('Total: $160.00 (about €148.00).', 'USD')).toEqual([16000]);
+    expect(totalsIn('The dress costs $150.00.', 'USD')).toEqual([]);
   });
 });
 
@@ -75,43 +89,39 @@ describe('the engine', () => {
   it('does not accept the price the customer names while bargaining', async () => {
     const { openChat, send, history, llm } = setup();
     llm.push(
-      () => [say('Je vous ai trouvé une robe noire pour 10 000 FCFA. Voulez-vous la commander ?')],
-      () => [say('Je vous la fais à 10 000 FCFA.')],
+      () => [say('I found a black dress for $100.00. Would you like to order it?')],
+      () => [say('I can do it for $100.00.')],
     );
     const { token } = await openChat();
-    await send(token, 'Faites-moi la robe à 10 000');
-    expect(llm.requests[0]?.system.dynamic).toContain('Le client négocie');
-    expect(JSON.stringify(llm.requests[1]?.messages.at(-1))).toContain('10000');
+    await send(token, 'Can you do the dress for 100?');
+    expect(llm.requests[0]?.system.dynamic).toContain('The customer is negotiating');
+    expect(JSON.stringify(llm.requests[1]?.messages.at(-1))).toContain('$100.00');
     expect((await history(token)).at(-1)?.text).toBe(
-      'Je transmets votre message au vendeur, il vous répond très vite.',
+      'I am passing your message to the vendor, who will answer you very soon.',
     );
   });
 
   it('refuses an order claimed in words and a total no quote gave', async () => {
     const { openChat, send, llm } = setup();
     llm.push(
-      () => [say('Commande créée avec succès. Total 15 000 FCFA.')],
-      () => [say('Je calcule le total exact d’abord.')],
-      () => [say('Le total de votre commande est de 20 000 FCFA. On valide ?')],
-      () => [say('Je calcule le total exact avec la livraison.')],
+      () => [say('Order created successfully. Total $150.00.')],
+      () => [say('Let me work out the exact total first.')],
+      () => [say('The total of your order is $200.00. Shall I confirm?')],
+      () => [say('Let me work out the exact total with delivery.')],
     );
     const { token } = await openChat();
-    await send(token, 'Oui je valide, Moussa +221770001122');
+    await send(token, 'Yes I confirm, Alex +14155550123');
     expect(JSON.stringify(llm.requests[1]?.messages.at(-1))).toContain('create_order');
-    await send(token, 'Les baskets en 42, livraison Pikine');
-    expect(JSON.stringify(llm.requests[3]?.messages.at(-1))).toContain('20000');
+    await send(token, 'The sneakers in 42, delivery to the suburbs please');
+    expect(JSON.stringify(llm.requests[3]?.messages.at(-1))).toContain('$200.00');
   });
 });
 
-describe('Wolof written without accents, as most customers do', () => {
+describe('messages written without accents, as many customers do', () => {
   it('still recognises a request for the owner and bargaining', () => {
-    for (const t of ['Dama beug wax ak borom bitik bi', 'Dama beug parler ak vendeur bi'])
+    for (const t of ['quiero hablar con el dueno', 'voulez parler avec le vendeur'])
       expect(asksForHuman(t), t).toBe(true);
-    for (const t of [
-      'Wagnil ma tuuti ci boubou bi',
-      'Wanyil ma tuuti',
-      'Dernier prix bi, wagnil ma ci sac bi',
-    ])
+    for (const t of ['ultimo precio por favor', 'ultimo preco do saco', 'moins cher svp'])
       expect(negotiates(t), t).toBe(true);
   });
 });

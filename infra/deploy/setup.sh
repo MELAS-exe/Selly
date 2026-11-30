@@ -14,11 +14,6 @@ cd "$(dirname "$0")/../.."
 if ! command -v docker >/dev/null; then
   curl -fsSL https://get.docker.com | sh
 fi
-# x86 emulation, for the one image built only for x86 (the relay).
-if [ "$(uname -m)" = "aarch64" ] && [ ! -e /proc/sys/fs/binfmt_misc/qemu-x86_64 ]; then
-  docker run --privileged --rm tonistiigi/binfmt --install amd64
-fi
-
 # Oracle's Ubuntu images reject everything but SSH in iptables, on top of the cloud's own rules: open 80 and 443.
 if command -v iptables >/dev/null && iptables -C INPUT -j REJECT --reject-with icmp-host-prohibited 2>/dev/null; then
   for port in 80 443; do
@@ -48,7 +43,9 @@ EVENTS_HMAC_SECRET=$(secret)
 S3_SECRET_KEY=$(secret)
 # The assistant: scripted without a key. For real answers: LLM_PRIMARY=groq:openai/gpt-oss-120b and GROQ_API_KEY=...
 LLM_PRIMARY=demo
-DEMO_LANG=fr
+# Stripe (test or live keys). The webhook endpoint to add in the Stripe dashboard is https://<site>/api/v1/webhooks/stripe
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
 EOF
   chmod 600 .env
 fi

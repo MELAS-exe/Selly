@@ -1,6 +1,6 @@
 'use client';
 
-// Accueil: four summary cards, the sales chart and wallet block, then what needs the vendor (recent orders,
+// Home: four summary cards, the sales chart and the payouts block, then what needs the vendor (recent orders,
 // things to do) and the stock to watch. Everything comes from core; nothing here is a fixed figure.
 
 import Link from 'next/link';
@@ -11,9 +11,8 @@ import {
   daysUntil,
   fmtAgo,
   fmtInt,
-  fmtSats,
+  fmtMoney,
   fmtToday,
-  fmtXof,
   formatOptions,
   itemsLine,
   orderBadge,
@@ -24,27 +23,26 @@ import {
   Hand,
   type IconComponent,
   ImagePlus,
+  Landmark,
   MessageCircle,
   Package,
   ShoppingBag,
   TriangleAlert,
   Truck,
-  Wallet as WalletIcon,
   Zap,
 } from '../icons';
 import { SalesChart } from '../sales-chart';
 import { openSelly } from '../selly-assistant';
 import type {
-  BtcXofRate,
   ConversationSummary,
   DashboardMetrics,
   DashboardPeriod,
   Draft,
   Page,
+  PayoutsStatus,
   SubscriptionView,
   VendorOrder,
   VendorProduct,
-  Wallet,
 } from '../types';
 import { Badge, Empty, PanelHead, Stat } from '../ui';
 
@@ -65,8 +63,7 @@ export function Overview() {
   const chats = useResource<Page<ConversationSummary>>('/conversations');
   const drafts = useResource<Page<Draft>>('/inventory/drafts?status=needs_review');
   const products = useResource<Page<VendorProduct>>('/inventory');
-  const wallet = useResource<Wallet>('/vendors/me/wallet');
-  const rate = useResource<BtcXofRate>('/rates/btc-xof');
+  const payouts = useResource<PayoutsStatus>('/vendors/me/payouts');
   const sub = useResource<SubscriptionView>('/vendors/me/subscription');
 
   const t = useT();
@@ -77,10 +74,10 @@ export function Overview() {
   const unread = (chats.data?.data ?? []).filter((c) => c.unread_count > 0 && c.mode !== 'human');
   const active = (products.data?.data ?? []).filter((p) => p.status === 'active');
   const available = active.reduce((n, p) => n + p.variants.reduce((m, v) => m + v.available, 0), 0);
-  const revenue = month.data?.revenue.xof;
-  const previous = month.data?.revenue_previous.xof ?? 0;
+  const revenue = month.data?.revenue;
+  const previous = month.data?.revenue_previous.amount ?? 0;
   const trend =
-    revenue !== undefined && previous > 0 ? ((revenue - previous) / previous) * 100 : null;
+    revenue !== undefined && previous > 0 ? ((revenue.amount - previous) / previous) * 100 : null;
 
   const attention: {
     icon: IconComponent;
@@ -101,7 +98,7 @@ export function Overview() {
         c.last_message.text ??
         t('L’assistant vous a passé la main.', 'The assistant handed over to you.'),
       when: fmtAgo(c.last_message.created_at),
-      href: `/app/discussions/${c.id}`,
+      href: `/app/conversations/${c.id}`,
       cta: t('Répondre', 'Reply'),
     });
   for (const o of orders.data?.data ?? [])
@@ -112,15 +109,15 @@ export function Overview() {
         text:
           o.attention === 'paid_twice'
             ? t(
-                'Payée deux fois. Remboursez le second paiement depuis votre portefeuille.',
-                'Paid twice. Refund the second payment from your wallet.',
+                'Payée deux fois. Remboursez le second paiement depuis votre tableau de bord Stripe.',
+                'Paid twice. Refund the second payment from your Stripe dashboard.',
               )
             : t(
-                'Payée alors que le stock était parti. Remboursez le client depuis votre portefeuille.',
-                'Paid after the stock was gone. Refund the customer from your wallet.',
+                'Payée alors que le stock était parti. Remboursez le client depuis votre tableau de bord Stripe.',
+                'Paid after the stock was gone. Refund the customer from your Stripe dashboard.',
               ),
         when: fmtAgo(o.paid_at ?? o.created_at),
-        href: `/app/commandes/${o.id}`,
+        href: `/app/orders/${o.id}`,
         cta: t('Voir', 'See'),
       });
   if (drafts.data?.data.length)
@@ -132,23 +129,26 @@ export function Overview() {
       ),
       text: t(
         'Confirmés par vous, ils rejoignent le catalogue.',
-        'Once you confirm them, they join the catalogue.',
+        'Once you confirm them, they join the catalog.',
       ),
       when: t('Brouillons photo', 'Photo drafts'),
-      href: '/app/catalogue#brouillons',
+      href: '/app/catalog#drafts',
       cta: t('Vérifier', 'Check'),
     });
-  if (wallet.data?.status === 'degraded')
+  if (payouts.data && payouts.data.status !== 'active')
     attention.push({
-      icon: WalletIcon,
-      title: t('Votre portefeuille ne répond plus', 'Your wallet is not answering'),
+      icon: Landmark,
+      title:
+        payouts.data.status === 'restricted'
+          ? t('Stripe demande des informations', 'Stripe needs more information')
+          : t('Configurez vos versements', 'Set up your payouts'),
       text: t(
-        'Les clients ne peuvent pas payer tant qu’il ne répond pas.',
-        'Customers cannot pay until it answers.',
+        'Les clients ne peuvent pas payer tant que les versements ne sont pas actifs.',
+        'Customers cannot pay until payouts are active.',
       ),
-      when: wallet.data.last_error ?? fmtAgo(wallet.data.checked_at),
-      href: '/app/portefeuille',
-      cta: t('Vérifier', 'Check'),
+      when: t('Versements Stripe', 'Stripe payouts'),
+      href: '/app/payouts',
+      cta: t('Configurer', 'Set up'),
     });
   const s = sub.data?.subscription;
   if (s) {
@@ -173,11 +173,11 @@ export function Overview() {
                 'The shop is closed and its link no longer opens. Choose a plan to reopen it.',
               )
             : t(
-                'Le renouvellement n’est jamais automatique : réglez une facture quand vous voulez.',
-                'Renewal is never automatic: pay an invoice whenever you like.',
+                'Le renouvellement n’est jamais automatique : réglez-le quand vous voulez.',
+                'Renewal is never automatic: pay whenever you like.',
               ),
         when: `${sub.data?.plan?.name ?? ''} · ${t('renouvellement manuel', 'manual renewal')}`,
-        href: '/app/abonnement',
+        href: '/app/billing',
         cta: t('Renouveler', 'Renew'),
       });
   }
@@ -187,7 +187,7 @@ export function Overview() {
       title: t(`Nouveau message de ${c.customer_label}`, `New message from ${c.customer_label}`),
       text: c.last_message.text ?? '',
       when: fmtAgo(c.last_message.created_at),
-      href: `/app/discussions/${c.id}`,
+      href: `/app/conversations/${c.id}`,
       cta: t('Voir', 'See'),
     });
 
@@ -196,13 +196,12 @@ export function Overview() {
     .sort((a, b) => a.v.available - b.v.available)
     .slice(0, 5);
   const recent = (orders.data?.data ?? []).slice(0, 4);
-  const balance = wallet.data?.balance_sat ?? null;
 
   return (
     <>
       <div className="welcome">
         <div>
-          <div className="eyebrow">{fmtToday()} · Dakar</div>
+          <div className="eyebrow">{fmtToday()}</div>
           <h1>
             {t('Bonjour', 'Hello')}
             {firstName ? ', ' : ''}
@@ -239,17 +238,16 @@ export function Overview() {
         />
         <Stat
           label={t('Ventes · 30 jours', 'Sales · 30 days')}
-          value={revenue !== undefined ? fmtInt(revenue) : '—'}
-          unit="FCFA"
+          value={revenue !== undefined ? fmtMoney(revenue) : '—'}
           icon={ArrowUpRight}
           note={
             trend === null ? (
-              <>{month.data ? fmtSats(month.data.revenue.sat) : ' '}</>
+              <>{t('paiements reçus', 'payments received')}</>
             ) : (
               <>
                 <b className={trend < 0 ? 'down' : ''}>
                   {trend >= 0 ? '+' : ''}
-                  {trend.toLocaleString(lang === 'en' ? 'en-GB' : 'fr-FR', {
+                  {trend.toLocaleString(lang === 'en' ? 'en-US' : 'fr-FR', {
                     maximumFractionDigits: 1,
                   })}{' '}
                   %
@@ -311,7 +309,7 @@ export function Overview() {
           <div className="chart-wrap">
             <div className="chart-total">
               <div>
-                <b>{chart.data ? fmtXof(chart.data.revenue.xof) : '—'}</b>
+                <b>{chart.data ? fmtMoney(chart.data.revenue) : '—'}</b>
                 <span>{t('Ventes payées', 'Paid sales')}</span>
               </div>
               <div>
@@ -324,10 +322,10 @@ export function Overview() {
             <div className="chart-legend">
               <span>
                 <i className="legend-dot" />
-                {t('Ventes (FCFA)', 'Sales (FCFA)')}
+                {t('Ventes', 'Sales')}
               </span>
               <span>
-                <i className="legend-dot sats" />
+                <i className="legend-dot orders" />
                 {t('Commandes', 'Orders')}
               </span>
             </div>
@@ -339,72 +337,55 @@ export function Overview() {
           </div>
         </div>
 
-        <div className="panel wallet-panel">
+        <div className="panel payout-panel">
           <PanelHead
-            title={t('Mon portefeuille', 'My wallet')}
-            sub={
-              wallet.data
-                ? t('Votre wallet Lightning connecté', 'Your connected Lightning wallet')
-                : t('Aucun portefeuille lié', 'No wallet linked')
-            }
+            title={t('Mes versements', 'My payouts')}
+            sub={t('Votre compte Stripe', 'Your Stripe account')}
             action={
               <Link
-                href="/app/portefeuille"
+                href="/app/payouts"
                 className="row-action"
-                aria-label={t('Détails du portefeuille', 'Wallet details')}
+                aria-label={t('Détails des versements', 'Payout details')}
               >
                 <ArrowUpRight size={16} />
               </Link>
             }
           />
-          <div className="wallet-inner">
-            <div className="wallet-label">{t('Solde disponible', 'Available balance')}</div>
-            <div className="wallet-balance">
-              {balance !== null ? fmtInt(balance) : '—'} <small>sats</small>
+          <div className="payout-inner">
+            <div className="payout-label">
+              {t('Ventes encaissées', 'Sales received')} ·{' '}
+              {t(...(PERIODS.find((p) => p.value === period)?.label ?? ['', ''])).toLowerCase()}
             </div>
-            <div className="wallet-xof">
-              {balance !== null && rate.data
-                ? `≈ ${fmtXof(Math.round(balance * rate.data.xof_per_sat))} · ${t('estimation', 'estimate')}`
-                : wallet.data
-                  ? t(
-                      'Solde non communiqué par ce portefeuille',
-                      'This wallet does not share its balance',
-                    )
-                  : t(
-                      'Liez un portefeuille pour recevoir les paiements',
-                      'Link a wallet to receive payments',
-                    )}
+            <div className="payout-balance">{chart.data ? fmtMoney(chart.data.revenue) : '—'}</div>
+            <div className="payout-sub">
+              {payouts.data
+                ? t(
+                    'Versées par Stripe sur votre compte bancaire',
+                    'Paid out by Stripe to your bank account',
+                  )
+                : ' '}
             </div>
             <div
-              className={`wallet-status ${!wallet.data ? 'off' : wallet.data.status !== 'active' ? 'degraded' : ''}`}
+              className={`payout-status ${!payouts.data || payouts.data.status === 'not_started' ? 'off' : payouts.data.status !== 'active' ? 'degraded' : ''}`}
             >
               <i className="status-dot" />
-              {!wallet.data
-                ? t('Non connecté', 'Not connected')
-                : wallet.data.status === 'active'
-                  ? t('Connecté · Réception activée', 'Connected · Receiving on')
-                  : t('Ne répond plus', 'Not answering')}
+              {!payouts.data || payouts.data.status === 'not_started'
+                ? t('Versements non configurés', 'Payouts not set up')
+                : payouts.data.status === 'active'
+                  ? t('Stripe connecté · Versements actifs', 'Stripe connected · Payouts on')
+                  : payouts.data.status === 'pending'
+                    ? t('Vérification en cours chez Stripe', 'Being reviewed by Stripe')
+                    : t('Action requise chez Stripe', 'Action required at Stripe')}
             </div>
-            <div className="wallet-detail">
-              <span>
-                {t('Ventes encaissées', 'Sales received')} ·{' '}
-                {t(...(PERIODS.find((p) => p.value === period)?.label ?? ['', ''])).toLowerCase()}
-              </span>
-              <b>{chart.data ? `+ ${fmtXof(chart.data.revenue.xof)}` : '—'}</b>
-            </div>
-            <div className="wallet-detail">
-              <span>{t('Mode de réception', 'Receiving with')}</span>
-              <b>
-                {wallet.data?.kind === 'lightning_address'
-                  ? t('Adresse Lightning', 'Lightning address')
-                  : 'Lightning (NWC)'}
-              </b>
+            <div className="payout-detail">
+              <span>{t('Paiement client', 'Customer payment')}</span>
+              <b>{t('Carte, avec Stripe', 'Card, through Stripe')}</b>
             </div>
           </div>
-          <div className="wallet-note">
+          <div className="payout-note">
             {t(
-              'Les paiements clients arrivent directement dans votre portefeuille. Selly ne détient pas vos fonds.',
-              'Customer payments land straight in your wallet. Selly never holds your funds.',
+              'Les paiements clients passent par Stripe et sont versés sur votre compte bancaire. Selly ne détient pas vos fonds.',
+              'Customer payments go through Stripe and are paid out to your bank account. Selly never holds your funds.',
             )}
           </div>
         </div>
@@ -416,7 +397,7 @@ export function Overview() {
             title={t('À ne pas laisser passer', 'Don’t miss these')}
             sub={t('Vos commandes récentes', 'Your recent orders')}
             action={
-              <Link href="/app/commandes" className="text-link">
+              <Link href="/app/orders" className="text-link">
                 {t('Toutes les commandes', 'All orders')} <ArrowRight size={13} />
               </Link>
             }
@@ -437,7 +418,7 @@ export function Overview() {
                 return (
                   <div className="order-row" key={o.id}>
                     <div>
-                      <Link href={`/app/commandes/${o.id}`} className="order-code">
+                      <Link href={`/app/orders/${o.id}`} className="order-code">
                         {o.number}
                       </Link>
                       <div className="order-time">{fmtAgo(o.created_at)}</div>
@@ -450,8 +431,7 @@ export function Overview() {
                       <Badge tone={b.tone}>{b.label}</Badge>
                     </div>
                     <div className="money">
-                      {fmtInt(o.total.amount)}
-                      <span className="unit">{o.total.currency === 'SAT' ? 'sats' : 'FCFA'}</span>
+                      {fmtMoney(o.total)}
                       {o.status === 'paid' && !o.attention && (
                         <button
                           type="button"
@@ -534,7 +514,7 @@ export function Overview() {
               'The lowest items: available, and already held by pending orders',
             )}
             action={
-              <Link href="/app/catalogue" className="text-link">
+              <Link href="/app/catalog" className="text-link">
                 {t('Gérer le stock', 'Manage the stock')} <ArrowRight size={13} />
               </Link>
             }
@@ -542,7 +522,7 @@ export function Overview() {
           {stock.length === 0 ? (
             <Empty
               icon={Package}
-              title={t('Catalogue vide', 'Empty catalogue')}
+              title={t('Catalogue vide', 'Empty catalog')}
               text={t(
                 'Ajoutez un produit pour suivre son stock ici.',
                 'Add a product to follow its stock here.',

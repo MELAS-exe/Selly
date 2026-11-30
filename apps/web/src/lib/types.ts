@@ -1,10 +1,10 @@
 // Response shapes from docs/api.json, limited to what the web app reads.
 // Keep in step with the contract; @selly/contracts will replace these once it exports them.
 
-export type Currency = 'XOF' | 'SAT';
+/** Integer minor units plus an ISO 4217 code (design.md section 2). */
 export interface Money {
   amount: number;
-  currency: Currency;
+  currency: string;
 }
 
 export type Availability = 'in_stock' | 'low' | 'out_of_stock';
@@ -80,9 +80,11 @@ export interface StorePublic {
   slug: string;
   display_name: string;
   status: string;
-  whatsapp_link: string | null;
+  /** E.164, shown as a "Message the shop" action. */
+  contact_phone_e164: string | null;
   locale: string;
-  pricing_currency: Currency;
+  /** The shop's ISO 4217 currency. Prices carry their own currency too. */
+  currency: string;
   delivery: {
     zones: DeliveryZone[];
     pickup: { available: boolean; address_text: string | null };
@@ -92,8 +94,7 @@ export interface StorePublic {
   categories: CategorySummary[];
   chat: { enabled: boolean; reason: string | null };
   /** Missing on an older core: treat as open. */
-  ordering?: { enabled: boolean; reason: 'store_paused' | 'wallet_missing' | null };
-  payment_options: 'lightning'[];
+  ordering?: { enabled: boolean; reason: 'store_paused' | 'payments_unavailable' | null };
   powered_by_badge: boolean;
 }
 
@@ -120,21 +121,23 @@ export interface CartQuote {
   delivery_fee: Money;
   discount: Money;
   total: Money;
-  total_sat: number;
-  rate: { xof_per_btc: number; source: string; quoted_at: string };
 }
 
 export type OrderStatus = 'pending_payment' | 'paid' | 'fulfilled' | 'cancelled' | 'expired';
-export type InvoiceStatus = 'pending' | 'settled' | 'expired' | 'cancelled';
+export type PaymentStatus = 'pending' | 'paid' | 'expired' | 'cancelled';
 
-export interface InvoiceView {
-  bolt11: string;
-  payment_hash: string;
-  amount_msat: number;
-  status: InvoiceStatus;
+/** payment of the checkout view (design.md section 4). */
+export interface PaymentView {
+  status: PaymentStatus;
+  checkout_url: string | null;
+  expires_at?: string | null;
+}
+
+/** POST /checkout/{token}/session */
+export interface CheckoutSession {
+  checkout_url: string;
   expires_at: string;
-  lightning_uri: string;
-  qr_svg?: string;
+  payment_id: string;
 }
 
 export interface OrderView {
@@ -147,7 +150,7 @@ export interface OrderView {
   delivery_fee: Money;
   discount: Money;
   total: Money;
-  total_sat: number;
+  customer_email?: string | null;
   expires_at: string;
   paid_at: string | null;
   fulfilled_at: string | null;
@@ -155,20 +158,16 @@ export interface OrderView {
 
 export interface CheckoutView {
   order: OrderView;
-  invoice: InvoiceView | null;
-  store: { slug: string; display_name: string; whatsapp_link: string | null };
-  payment_options: 'lightning'[];
-  help_url: string;
+  payment: PaymentView | null;
+  store: { slug: string; display_name: string; contact_phone_e164: string | null };
 }
 
 export interface OrderCreated {
   order: OrderView;
-  invoice: InvoiceView;
   checkout_url: string;
-  payment_options: 'lightning'[];
 }
 
-/** RFC 9457 problem details, with the stable code from architecture.md 7.4. */
+/** RFC 9457 problem details, with the stable code (design.md section 4). */
 export interface Problem {
   type: string;
   title: string;
@@ -176,4 +175,34 @@ export interface Problem {
   code: string;
   detail?: string;
   errors?: Record<string, unknown>[];
+}
+
+// GET /api/v1/plans (design.md sections 1 and 4): prices are minor units plus a currency, no rate.
+export interface PublicPlanPeriod {
+  months: 1 | 3 | 12;
+  price: Money;
+  discount_pct: number;
+}
+
+export interface PublicPlan {
+  id: 'starter' | 'pro' | 'business';
+  name: string;
+  monthly_price: Money;
+  periods: PublicPlanPeriod[];
+  limits: {
+    products: number;
+    agent_turns_per_month: number;
+    drafts_per_month: number;
+    voice_notes: boolean;
+    email_alerts: boolean;
+    powered_by_badge: boolean;
+    embed_widget: boolean;
+    support: 'help_pages' | 'two_working_days' | 'one_working_day';
+  };
+}
+
+export interface PublicPlansResponse {
+  data: PublicPlan[];
+  trial: { plan_id: PublicPlan['id']; days: number };
+  grace_days: number;
 }

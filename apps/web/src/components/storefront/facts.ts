@@ -12,16 +12,16 @@ const DAYS: Record<Lang, Record<string, string>> = {
     'mar-sam': 'Mar – sam',
   },
   en: {
-    'lun-sam': 'Mon – Sat',
+    'lun-sam': 'Mon – Saturday',
     'lun-ven': 'Mon – Fri',
     'lun-dim': 'Every day',
-    'mar-sam': 'Tue – Sat',
+    'mar-sam': 'Tue – Saturday',
     sam: 'Saturday',
   },
 };
 
-/** "Lun – sam · 09 h – 19 h" ("Mon – Sat · 09:00 – 19:00" in English), or null without hours. */
-export function hoursLabel(store: StorePublic, lang: Lang = 'fr'): string | null {
+/** "Lun – sam · 09 h – 19 h" ("Mon – Saturday · 09:00 – 19:00" in English), or null without hours. */
+export function hoursLabel(store: StorePublic, lang: Lang = 'en'): string | null {
   const h = store.hours[0];
   if (!h) return null;
   const days = DAYS[lang][h.days] ?? h.days;
@@ -35,15 +35,14 @@ export function hoursLabel(store: StorePublic, lang: Lang = 'fr'): string | null
 /** Delivery in one line: the zones and the cheapest fee. */
 export function deliveryLabel(
   store: StorePublic,
-  lang: Lang = 'fr',
+  lang: Lang = 'en',
 ): { title: string; sub: string } | null {
   const zones = store.delivery.zones;
   if (!zones.length) return null;
+  const first = zones[0];
+  if (!first) return null;
   const min = formatMoney(
-    {
-      amount: Math.min(...zones.map((z) => z.fee.amount)),
-      currency: zones[0]?.fee.currency ?? 'XOF',
-    },
+    { amount: Math.min(...zones.map((z) => z.fee.amount)), currency: first.fee.currency },
     lang,
   );
   const names = zones.map((z) => z.label).join(', ');

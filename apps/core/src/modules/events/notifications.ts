@@ -13,9 +13,7 @@ export type VendorNotificationType =
   | 'order.expired'
   | 'order.cancelled'
   | 'order.fulfilled'
-  | 'wallet.degraded'
-  | 'wallet.restored'
-  | 'wallet.paired'
+  | 'payouts.updated'
   | 'conversation.handoff'
   | 'conversation.new'
   | 'usage.warning'
@@ -29,8 +27,6 @@ export const VENDOR_TOPICS = new Set<string>([
   'order.expired',
   'order.cancelled',
   'order.fulfilled',
-  'wallet.degraded',
-  'wallet.restored',
 ]);
 
 export const KEEP_DAYS = 7;

@@ -7,16 +7,16 @@ import { storefrontSerif } from '@/components/storefront/fonts';
 import { ShopMark } from '@/components/storefront/shop-mark';
 import { storefrontStyle } from '@/lib/brand-colors';
 import { getCheckout, getStore } from '@/lib/core';
-import { formatOptions, moneyIn } from '@/lib/format';
+import { formatOptions, messageLink, moneyIn } from '@/lib/format';
 import { langOf, translator } from '@/lib/i18n';
 import '@/components/storefront/storefront.css';
 
-// Checkout and order page (architecture.md 3.4): server-rendered, never cached, not indexed. The QR is inline SVG
-// from core, so paying works before JavaScript; live status (SSE) comes with the client part.
+// Checkout and order page (architecture.md 3.4): server-rendered, never cached, not indexed. Paying happens on Stripe
+// Checkout (see checkout-live.tsx); live status (SSE) comes with the client part.
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Paiement de votre commande',
+  title: 'Your order',
   robots: { index: false, follow: false },
 };
 
@@ -33,6 +33,7 @@ export default async function CheckoutPage({ params }: { params: Promise<{ token
   const lang = langOf(shop?.locale);
   const t = translator(lang);
   const { money } = moneyIn(lang);
+  const contact = messageLink(store.contact_phone_e164);
 
   return (
     <LangProvider lang={lang}>
@@ -58,7 +59,7 @@ export default async function CheckoutPage({ params }: { params: Promise<{ token
             <p className="sf-eyebrow">
               {t('Commande', 'Order')} {order.number}
             </p>
-            <CheckoutLive view={view} demoPay={Boolean(process.env.DEMO_WALLET_URL)} />
+            <CheckoutLive view={view} />
           </div>
 
           <aside className="space-y-8 lg:pt-[7.5rem]">
@@ -86,45 +87,52 @@ export default async function CheckoutPage({ params }: { params: Promise<{ token
                       </span>
                     </span>
                     <span className="sf-figure text-lg whitespace-nowrap">
-                      {money({
-                        ...it.unit_price,
-                        amount: it.unit_price.amount * it.quantity,
-                      })}
+                      {money(it.unit_price.amount * it.quantity, it.unit_price.currency)}
                     </span>
                   </li>
                 ))}
               </ul>
               <dl className="space-y-2 border-t border-d-hairline bg-d-paper-deep/60 px-5 py-4">
-                <Row label={t('Sous-total', 'Subtotal')} value={money(order.subtotal)} />
+                <Row
+                  label={t('Sous-total', 'Subtotal')}
+                  value={money(order.subtotal.amount, order.subtotal.currency)}
+                />
                 <Row
                   label={t('Livraison', 'Delivery')}
                   value={
-                    order.delivery_fee.amount > 0 ? money(order.delivery_fee) : t('Offerte', 'Free')
+                    order.delivery_fee.amount > 0
+                      ? money(order.delivery_fee.amount, order.delivery_fee.currency)
+                      : t('Offerte', 'Free')
                   }
                 />
                 {order.discount.amount > 0 && (
-                  <Row label={t('Remise', 'Discount')} value={`− ${money(order.discount)}`} />
+                  <Row
+                    label={t('Remise', 'Discount')}
+                    value={`− ${money(order.discount.amount, order.discount.currency)}`}
+                  />
                 )}
                 <div className="flex items-baseline justify-between border-t border-d-hairline pt-3">
                   <dt className="font-semibold">Total</dt>
-                  <dd className="sf-figure text-2xl">{money(order.total)}</dd>
+                  <dd className="sf-figure text-2xl">
+                    {money(order.total.amount, order.total.currency)}
+                  </dd>
                 </div>
               </dl>
             </section>
 
             {!paid && (
               <a
-                href={view.help_url}
+                href="/help/payments"
                 className="group flex items-center justify-between gap-4 border border-d-hairline p-5 transition-colors hover:bg-d-paper-deep"
               >
                 <span>
                   <span className="sf-serif block text-2xl">
-                    {t('Pas de bitcoin ?', 'No bitcoin?')}
+                    {t('Comment fonctionne le paiement ?', 'How does payment work?')}
                   </span>
                   <span className="text-d-ink-soft">
                     {t(
-                      'Voir comment en obtenir avec Orange Money ou Wave.',
-                      'See how to get some with Orange Money or Wave.',
+                      'Paiement sécurisé par Stripe, reçu par e-mail.',
+                      'Secure payment by Stripe, receipt by email.',
                     )}
                   </span>
                 </span>
@@ -139,16 +147,16 @@ export default async function CheckoutPage({ params }: { params: Promise<{ token
               <a href={`/s/${store.slug}`} className="sf-btn sf-btn-ghost">
                 {t('Retour à la boutique', 'Back to the shop')}
               </a>
-              {store.whatsapp_link && (
-                <a href={store.whatsapp_link} rel="noopener" className="sf-btn sf-btn-ghost">
-                  <MessageCircle size={16} /> {t('Écrire au vendeur', 'Write to the seller')}
+              {contact && (
+                <a href={contact} rel="noopener" className="sf-btn sf-btn-ghost">
+                  <MessageCircle size={16} /> {t('Écrire à la boutique', 'Message the shop')}
                 </a>
               )}
             </div>
             <p className="text-[0.9375rem] text-d-ink-soft">
               {t(
-                `Le paiement va directement au portefeuille de ${store.display_name}. Selly ne garde jamais votre argent. Gardez ce lien : il montre l’état de votre commande.`,
-                `The payment goes straight to ${store.display_name}’s wallet. Selly never holds your money. Keep this link: it shows your order’s progress.`,
+                `Le paiement est traité par Stripe et versé à ${store.display_name}. Selly ne voit jamais vos données de carte. Gardez ce lien : il montre l’état de votre commande.`,
+                `Payment is handled by Stripe and goes to ${store.display_name}. Selly never sees your card details. Keep this link: it shows your order’s progress.`,
               )}
             </p>
           </aside>

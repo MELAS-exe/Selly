@@ -1,7 +1,8 @@
-// Output filter (architecture.md section 8.4): links only to our own domain and the vendor's contact,
-// no phone numbers except the vendor's, a maximum length, and at most 4 quick replies.
+// Output filter (architecture.md section 8.4): links only to our own domain, no phone numbers except the
+// vendor's contact phone, a maximum length, and at most 4 quick replies.
 
 import type { QuickReply } from '../core/types';
+import { mentionsIn } from './money';
 
 export const MAX_REPLY_CHARS = 1000;
 
@@ -9,7 +10,7 @@ const URL_RE = /\bhttps?:\/\/[^\s<>()"']+/gi;
 // A host name with a common top-level domain and no scheme. Not preceded by "/" or "@", so the
 // hosts of full URLs (kept or removed above) and e-mail addresses are not matched here.
 const BARE_LINK_RE =
-  /(?<![\w/@.-])(?:www\.)?(?:[a-z0-9-]+\.)+(?:com|net|org|sn|me|io|app|co|fr|info|biz|link|ly|gl|xyz|site|online|shop|store)(?::\d+)?(?:\/[^\s<>()"']*)?(?![\w-])/gi;
+  /(?<![\w/@.-])(?:www\.)?(?:[a-z0-9-]+\.)+(?:com|net|org|me|io|app|co|fr|info|biz|link|ly|gl|xyz|site|online|shop|store)(?::\d+)?(?:\/[^\s<>()"']*)?(?![\w-])/gi;
 // Phone-like runs of 8+ digits, with spaces, dots or dashes, optionally starting with +.
 const PHONE_RE = /(?<![\w/])\+?\d[\d .-]{6,}\d(?![\w/])/g;
 
@@ -17,19 +18,19 @@ const digits = (s: string) => s.replace(/\D/g, '');
 
 export interface FilterOptions {
   appBaseUrl: string;
-  whatsappLink: string | null;
+  /** The shop's contact phone (E.164): the only number a reply may show. */
+  contactPhone: string | null;
 }
 
 export function filterReply(text: string, opts: FilterOptions): string {
   const allowedHost = safeHost(opts.appBaseUrl);
-  const vendorDigits = opts.whatsappLink ? digits(opts.whatsappLink) : '';
+  const vendorDigits = opts.contactPhone ? digits(opts.contactPhone) : '';
   let out = text.replace(URL_RE, (url) => {
     const host = safeHost(url);
     if (host && host === allowedHost) return url;
-    if (opts.whatsappLink && url.startsWith(opts.whatsappLink)) return url;
     return '';
   });
-  // Links without a scheme: tel:, www.example.com, wa.me/221..., example.sn/page.
+  // Links without a scheme: tel:, www.example.com, wa.me/1415..., example.org/page.
   out = out.replace(/\btel:\S+/gi, '');
   out = out.replace(BARE_LINK_RE, (m) => {
     const host =
@@ -38,7 +39,6 @@ export function filterReply(text: string, opts: FilterOptions): string {
         ?.toLowerCase()
         .replace(/^www\./, '') ?? '';
     if (allowedHost && host === allowedHost.replace(/^www\./, '')) return m;
-    if (opts.whatsappLink && `https://${m}`.startsWith(opts.whatsappLink)) return m;
     return '';
   });
   out = out.replace(PHONE_RE, (m) => {
@@ -66,11 +66,11 @@ function safeHost(url: string): string | null {
   }
 }
 
-/** Splits a trailing « Boutons: A | B » line into quick replies. */
-// « Boutons : A | B » on its own line or at the end of a sentence, in bold or not (models do both).
-const BUTTONS_RE = /(^|[ \t]+)[*_]*(?:boutons|buttons)[*_]*[ \t]*:[ \t]*[*_]*([^\n]*)/gim;
+// « Buttons: A | B » (or « Boutons : », « Botones: ») on its own line or at the end of a sentence, in bold or not (models do both).
+const BUTTONS_RE =
+  /(^|[ \t]+)[*_]*(?:buttons|boutons|botones|bot[õo]es)[*_]*[ \t]*:[ \t]*[*_]*([^\n]*)/gim;
 
-/** Takes every « Boutons : A | B » out of the reply and turns the last one into quick replies. */
+/** Takes every « Buttons: A | B » out of the reply and turns the last one into quick replies. */
 export function extractQuickReplies(text: string): { text: string; quickReplies: QuickReply[] } {
   const matches = [...text.matchAll(BUTTONS_RE)];
   const last = matches.at(-1);
@@ -106,18 +106,14 @@ export function slugify(label: string): string {
 }
 
 /**
- * Amounts written in the reply (« 15 000 FCFA », « 27 103 sats ») that no tool returned this turn.
- * Used for property P5 of section 13 and as a runtime guard.
- */
-/**
- * Order numbers the reply presents (« commande A7K2 », « numéro de commande : A7K2 », « #A7K2 ») that are
+ * Order numbers the reply presents (« order A7K2 », « commande n° A7K2 », « #A7K2 ») that are
  * not known this turn: a model can claim an order was created without calling create_order.
  */
 export function unbackedOrderNumbers(text: string, known: Set<string>): string[] {
   // Case-insensitive around the number, but the number itself must be written in capitals and digits,
   // as core makes them (A7K2): « commande pour vous » is not an order number.
   const re =
-    /(?:commande|order)\s*(?:n°|no\.?|num[ée]ro|number)?\s*:?\s*#?\s*([A-Za-z0-9]{4,8})\b|#([A-Za-z0-9]{4,8})\b/gi;
+    /(?:commande|order|pedido|orden|encomenda)\s*(?:n°|nº|no\.?|n[úu]mero|num[ée]ro|number)?\s*:?\s*#?\s*([A-Za-z0-9]{4,8})\b|#([A-Za-z0-9]{4,8})\b/gi;
   const bad: string[] = [];
   for (const m of text.matchAll(re)) {
     const n = m[1] ?? m[2] ?? '';
@@ -127,17 +123,12 @@ export function unbackedOrderNumbers(text: string, known: Set<string>): string[]
   return bad;
 }
 
-export function unbackedAmounts(text: string, allowed: Set<number>): number[] {
-  const re = /(\d{1,3}(?:[   .,]\d{3})+|\d+)\s*(?:fcfa|f cfa|xof|francs?|sats?)\b/gi;
+/**
+ * Amounts written in the reply (« $150.00 », « 150,00 EUR ») that no tool returned this turn, in minor units.
+ * Used for property P5 of section 13 and as a runtime guard. `allowed` holds minor units.
+ */
+export function unbackedAmounts(text: string, allowed: Set<number>, currency: string): number[] {
   const bad: number[] = [];
-  for (const m of text.matchAll(re)) {
-    const n = Number((m[1] ?? '').replace(/[   .,]/g, ''));
-    if (!allowed.has(n)) bad.push(n);
-  }
+  for (const m of mentionsIn(text, currency)) if (!allowed.has(m.amount)) bad.push(m.amount);
   return bad;
-}
-
-/** « 15 000 FCFA » with a narrow no-break space (section 8.5). */
-export function formatXof(amount: number): string {
-  return `${amount.toLocaleString('fr-FR').replace(/[\s ]/g, ' ')} FCFA`;
 }

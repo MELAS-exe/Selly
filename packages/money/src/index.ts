@@ -3,9 +3,44 @@
 
 /** Currencies Selly sells in. Zero-decimal ones are listed in ZERO_DECIMAL. */
 export const SUPPORTED_CURRENCIES = [
-  'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'NZD', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF', 'RON',
-  'BGN', 'JPY', 'KRW', 'SGD', 'HKD', 'INR', 'AED', 'SAR', 'ILS', 'MXN', 'BRL', 'ZAR', 'THB', 'MYR',
-  'PHP', 'IDR', 'TRY', 'NGN', 'KES', 'GHS', 'EGP', 'MAD', 'XOF', 'XAF',
+  'USD',
+  'EUR',
+  'GBP',
+  'CAD',
+  'AUD',
+  'NZD',
+  'CHF',
+  'SEK',
+  'NOK',
+  'DKK',
+  'PLN',
+  'CZK',
+  'HUF',
+  'RON',
+  'BGN',
+  'JPY',
+  'KRW',
+  'SGD',
+  'HKD',
+  'INR',
+  'AED',
+  'SAR',
+  'ILS',
+  'MXN',
+  'BRL',
+  'ZAR',
+  'THB',
+  'MYR',
+  'PHP',
+  'IDR',
+  'TRY',
+  'NGN',
+  'KES',
+  'GHS',
+  'EGP',
+  'MAD',
+  'XOF',
+  'XAF',
 ] as const;
 export type CurrencyCode = (typeof SUPPORTED_CURRENCIES)[number];
 
@@ -51,13 +86,17 @@ export function formatMoney(amount: number, code: string, locale = 'en-US'): str
 
 /** A share in basis points of an amount (the platform fee), rounded half up. 250 bps of 1000 is 25. */
 export function applyBps(amount: number, bps: number): number {
-  if (!Number.isInteger(amount) || amount < 0) throw new Error('amount must be a non-negative integer');
+  if (!Number.isInteger(amount) || amount < 0)
+    throw new Error('amount must be a non-negative integer');
   if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) throw new Error('bps must be 0..10000');
   return Number((BigInt(amount) * BigInt(bps) + 5_000n) / 10_000n);
 }
 
 /** Sum of amounts that all share one currency. */
-export function sumMoney(items: { amount: number; currency: string }[]): { amount: number; currency: string } {
+export function sumMoney(items: { amount: number; currency: string }[]): {
+  amount: number;
+  currency: string;
+} {
   const first = items[0];
   if (!first) throw new Error('nothing to sum');
   let total = 0;

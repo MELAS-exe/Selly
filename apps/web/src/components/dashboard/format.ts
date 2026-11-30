@@ -1,28 +1,44 @@
-// Numbers, dates and labels of the dashboard, in the vendor's language (French for Senegal unless the shop is in
-// English: lib/i18n.ts). Senegal is UTC all year. The frame sets the language once the vendor is known
+// Numbers, dates and labels of the dashboard, in the vendor's language (English unless the shop's locale is French:
+// lib/i18n.ts). Dates use the browser's time zone. The frame sets the language and locale once the vendor is known
 // (setDashboardLang); the dashboard runs in the browser only, for one vendor at a time.
-import { formatOptions as formatOptionsIn } from '@/lib/format';
+import { formatMoney } from '@selly/money';
 import { type Lang, translator } from '@/lib/i18n';
-import type { ConversationMode, OrderStatus, VendorOrder } from './types';
+import type { ConversationMode, Money, Options, OrderStatus, VendorOrder } from './types';
 
-const TZ = 'Africa/Dakar';
-let lang: Lang = 'fr';
-const tag = () => (lang === 'en' ? 'en-GB' : 'fr-FR');
-const t = (fr: string, en: string) => translator(lang)(fr, en);
+let lang: Lang = 'en';
+let locale: string | undefined;
+const tag = () => locale ?? (lang === 'fr' ? 'fr-FR' : 'en-US');
 
-/** The dashboard's language, from the vendor's locale (shell.tsx). */
-export function setDashboardLang(next: Lang) {
+/** t(fr, en) in the dashboard's language, for code outside React components. */
+export const t = (fr: string, en: string) => translator(lang)(fr, en);
+
+/** The dashboard's language and number/date locale, from the vendor's locale (shell.tsx). */
+export function setDashboardLang(next: Lang, nextLocale?: string | null) {
   lang = next;
+  locale = nextLocale || undefined;
 }
 export const dashboardLang = () => lang;
 
 const int = () => new Intl.NumberFormat(tag());
 export const fmtInt = (n: number) => int().format(n);
-export const fmtXof = (n: number) => `${int().format(n)} FCFA`;
-export const fmtSats = (n: number) => `${int().format(n)} sats`;
-export const formatOptions = (o: Parameters<typeof formatOptionsIn>[0]) => formatOptionsIn(o, lang);
 
-/** "28,5k" for chart axes. */
+/** An amount in minor units and its ISO 4217 currency, as the vendor reads it ($12.50). */
+export const fmtMoney = (m: Money) => {
+  try {
+    return formatMoney(m.amount, m.currency, tag());
+  } catch {
+    return `${int().format(m.amount)} ${m.currency}`;
+  }
+};
+
+/** { size: "42", color: "black" } to "Size 42, black". */
+export function formatOptions(options: Options): string {
+  return Object.entries(options)
+    .map(([k, v]) => (k === 'size' ? `${t('Taille', 'Size')} ${v}` : v))
+    .join(', ');
+}
+
+/** "28.5k" for chart axes. */
 export function fmtShort(n: number): string {
   if (n >= 1_000_000)
     return `${(n / 1_000_000).toLocaleString(tag(), { maximumFractionDigits: 1 })}M`;
@@ -31,17 +47,17 @@ export function fmtShort(n: number): string {
 }
 
 const fmt = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag(), o);
-const dayFmt = () => fmt({ timeZone: TZ, day: 'numeric', month: 'short' });
+const dayFmt = () => fmt({ day: 'numeric', month: 'short' });
 
 export const fmtDay = (iso: string) => dayFmt().format(new Date(iso));
 export const fmtMonth = (iso: string) =>
   fmt({ timeZone: 'UTC', month: 'short' }).format(new Date(`${iso}T00:00:00Z`));
 export const fmtTime = (iso: string) =>
-  fmt({ timeZone: TZ, hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+  fmt({ hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 export const fmtLongDate = (iso: string) =>
-  fmt({ timeZone: TZ, day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(iso));
+  fmt({ day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(iso));
 export const fmtToday = (now = new Date()) => {
-  const s = fmt({ timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' }).format(now);
+  const s = fmt({ weekday: 'long', day: 'numeric', month: 'long' }).format(now);
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
 
@@ -49,7 +65,7 @@ function sameDay(a: Date, b: Date) {
   return dayFmt().format(a) === dayFmt().format(b) && a.getUTCFullYear() === b.getUTCFullYear();
 }
 
-/** "Aujourd'hui, 10:42", "Hier, 17:36", "12 nov., 09:18" ("Today, 10:42"… in English). */
+/** "Today, 10:42", "Yesterday, 17:36", "Nov 12, 09:18" ("Aujourd’hui, 10:42"… in French). */
 export function fmtWhen(iso: string, now = new Date()): string {
   const d = new Date(iso);
   const yesterday = new Date(now.getTime() - 86_400_000);
@@ -61,7 +77,7 @@ export function fmtWhen(iso: string, now = new Date()): string {
   return `${day}, ${fmtTime(iso)}`;
 }
 
-/** "à l'instant", "il y a 4 min", "il y a 3 h", then the date ("just now", "4 min ago"… in English). */
+/** "just now", "4 min ago", "3 h ago", then the date ("à l’instant", "il y a 4 min"… in French). */
 export function fmtAgo(iso: string, now = new Date()): string {
   const s = Math.max(0, (now.getTime() - new Date(iso).getTime()) / 1000);
   if (s < 60) return t('à l’instant', 'just now');
@@ -70,7 +86,7 @@ export function fmtAgo(iso: string, now = new Date()): string {
   return fmtWhen(iso, now);
 }
 
-/** Whole days from now to a date, rounded up ("encore 3 jours"). */
+/** Whole days from now to a date, rounded up ("3 days left"). */
 export function daysUntil(iso: string, now = new Date()): number {
   return Math.ceil((new Date(iso).getTime() - now.getTime()) / 86_400_000);
 }
@@ -134,5 +150,5 @@ export function itemsLine(o: Pick<VendorOrder, 'items'>): string {
   const opts = formatOptions(first.options);
   const head = `${first.title}${opts ? ` · ${opts}` : ''}${first.quantity > 1 ? ` × ${first.quantity}` : ''}`;
   const more = rest.length;
-  return more ? `${head} + ${more} ${t(`autre${more > 1 ? 's' : ''}`, `more`)}` : head;
+  return more ? `${head} + ${more} ${t(`autre${more > 1 ? 's' : ''}`, 'more')}` : head;
 }

@@ -5,14 +5,14 @@ its service worker. If you change one of these, change core in the same PR (or o
 
 ## Dashboard routes that core links to
 
-Core's alerts (Web Push, Nostr direct messages) open these paths. They must exist and keep these names:
+Core's alerts (Web Push and email) open these paths. They must exist and keep these names:
 
-| Path                                 | Opened by                                                            |
-| ------------------------------------ | -------------------------------------------------------------------- |
-| `/app/commandes/<order id>`          | a paid order (`order.paid`)                                          |
-| `/app/discussions/<conversation id>` | a handoff or a new chat (`conversation.handoff`, `conversation.new`) |
-| `/app/abonnement`                    | renewal reminders, grace, suspension (`subscription.updated`)        |
-| `/app/portefeuille`                  | a wallet that stopped answering (`wallet.degraded`)                  |
+| Path                                   | Opened by                                                            |
+| -------------------------------------- | -------------------------------------------------------------------- |
+| `/app/orders/<order id>`               | a paid order (`order.paid`)                                          |
+| `/app/conversations/<conversation id>` | a handoff or a new chat (`conversation.handoff`, `conversation.new`) |
+| `/app/billing`                         | renewal reminders, grace, suspension (`subscription.updated`)        |
+| `/app/payouts`                         | a change in the Stripe payouts status (`payouts.updated`)            |
 
 The links are built in `apps/core/src/modules/events/alerts.ts` (`alertFor`), as `APP_BASE_URL` + path. The agent's
 notifications carry the same discussion path in their `url` field.
@@ -25,7 +25,7 @@ notifications carry the same discussion path in their `url` field.
 - **Register.** Send the subscription to `POST /api/v1/vendors/me/push-subscriptions` (`endpoint`, `keys.p256dh`,
   `keys.auth`, `expiration_time`). Do it after the vendor allows notifications in the installed PWA.
 - **Payload.** Core sends JSON: `{ "title": string, "body": string, "url": string, "tag": string }`, already in
-  French. The service worker shows `title` and `body` with `tag` (a newer alert with the same tag replaces the older
+  the shop's language. The service worker shows `title` and `body` with `tag` (a newer alert with the same tag replaces the older
   one), and on click focuses an open dashboard tab or opens `url`.
 - **Opt out.** `settings.alerts.web_push` (`PATCH /api/v1/vendors/me`) turns pushes off; the live stream
   (`GET /api/v1/vendors/me/events`) still shows everything.
@@ -53,5 +53,5 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
   from the first dashboard (PR #30).
 - `?demo` on any dashboard URL (or `NEXT_PUBLIC_DASHBOARD_DEMO=1`) answers from `demo.ts` instead of core, for
   presentations. Keep its data in core's shapes when the contract changes.
-- `POST /inventory`, `/inventory/restock-ai` and `/vendors/me/subscription/invoices` need an `Idempotency-Key`
+- `POST /inventory`, `/inventory/restock-ai` and `/vendors/me/subscription/checkout` need an `Idempotency-Key`
   (16 to 64 characters): use `newKey()`.

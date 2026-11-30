@@ -5,7 +5,9 @@ import { z } from 'zod';
 import type { AgentServices } from '../app';
 import { toChatMessage, vendorLabel } from '../conversations';
 import type { Card, CartCard } from '../core/types';
+import { formatAmount } from '../engine/money';
 import { AppError } from '../errors';
+import { type Lang, langOfLocale, pick } from '../i18n';
 import { streamEvents } from './hub';
 import { parseBody, parseQuery } from './validate';
 
@@ -56,7 +58,7 @@ const VendorOrderBody = z.strictObject({
   // The total the vendor saw (POST .../quotes): core refuses the order if its own total differs (PRICE_CHANGED).
   expected_total: z.strictObject({
     amount: z.number().int().min(0),
-    currency: z.enum(['XOF', 'SAT']),
+    currency: z.string().regex(/^[A-Z]{3}$/),
   }),
   text: z.string().trim().min(1).max(1000).optional(),
 });
@@ -66,6 +68,21 @@ const ModeBody = z.strictObject({
 });
 
 type IdParams = { Params: { id: string } };
+
+const orderMessage = (lang: Lang, number: string, total: string) =>
+  pick(lang, {
+    en: `Here is your order ${number}: ${total}. Tap "Pay" to pay securely with Stripe.`,
+    fr: `Voici votre commande ${number} : ${total}. Touchez « Payer » pour la régler en toute sécurité avec Stripe.`,
+    es: `Aquí está su pedido ${number}: ${total}. Toque «Pagar» para pagar de forma segura con Stripe.`,
+    pt: `Aqui está o seu pedido ${number}: ${total}. Toque em «Pagar» para pagar com segurança pela Stripe.`,
+  });
+const cartMessage = (lang: Lang) =>
+  pick(lang, {
+    en: 'Here is your cart. Tap "Order" to choose quantities and delivery, then pay.',
+    fr: 'Voici votre panier. Touchez « Commander » pour choisir les quantités et la livraison, puis payer.',
+    es: 'Aquí está su carrito. Toque «Pedir» para elegir cantidades y entrega, y luego pagar.',
+    pt: 'Aqui está o seu carrinho. Toque em «Pedir» para escolher quantidades e entrega, e depois pagar.',
+  });
 
 export function registerInboxRoutes(app: FastifyInstance, s: AgentServices) {
   /** The vendor's own customer conversation, or 404 (never another vendor's). */
@@ -96,7 +113,7 @@ export function registerInboxRoutes(app: FastifyInstance, s: AgentServices) {
       data.push({
         id: conv.id,
         channel: conv.channel,
-        customer_label: conv.customerLabel ?? 'Visiteur',
+        customer_label: conv.customerLabel ?? 'Visitor',
         mode: conv.mode,
         human_until: conv.humanUntil?.toISOString() ?? null,
         unread_count: r.unreadCount,
@@ -182,11 +199,7 @@ export function registerInboxRoutes(app: FastifyInstance, s: AgentServices) {
       author: 'vendor',
       authorLabel: label,
       kind: 'text',
-      text:
-        body.text ??
-        (body.cart
-          ? 'Voici votre panier. Touchez « Commander » pour choisir les quantités et la livraison, puis payer.'
-          : null),
+      text: body.text ?? (body.cart ? cartMessage(langOfLocale(profile.locale)) : null),
       cards,
       clientMessageId: body.client_message_id,
       status: 'processed',
@@ -239,7 +252,7 @@ export function registerInboxRoutes(app: FastifyInstance, s: AgentServices) {
       'vendor',
       label,
     );
-    const total = new Intl.NumberFormat('fr-FR').format(order.total.amount);
+    const lang = langOfLocale(profile.locale);
     const { message } = await s.conversations.insertAndPublish({
       conversationId: conv.id,
       direction: 'out',
@@ -247,15 +260,13 @@ export function registerInboxRoutes(app: FastifyInstance, s: AgentServices) {
       authorLabel: label,
       kind: 'order_link',
       text:
-        body.text ??
-        `Voici votre commande ${order.number} : ${total} ${order.total.currency === 'XOF' ? 'FCFA' : 'sats'}. Touchez « Payer » pour la régler.`,
+        body.text ?? orderMessage(lang, order.number, formatAmount(order.total, profile.locale)),
       cards: [
         {
           type: 'order',
           number: order.number,
           status: 'pending_payment',
           total: order.total,
-          total_sat: order.total_sat,
           checkout_url: order.checkout_url,
           expires_at: order.expires_at,
         },

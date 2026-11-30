@@ -1,10 +1,8 @@
-import { core } from '@selly/db';
-import { eq } from '@selly/db/orm';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '../../errors';
 import { withIdempotency } from '../../idempotency';
-import { iso, money } from '../../util';
+import { money } from '../../util';
 import { requireVendor } from '../auth/http';
 import { actorOf } from '../catalog';
 import { findVendorById, findVendorBySlug } from '../catalog/store';
@@ -19,12 +17,12 @@ import {
 import {
   checkoutStatus,
   checkoutView,
+  createCheckoutSession,
   createOrder,
   findOrderByToken,
   lineMoney,
+  paymentView,
   quoteCart,
-  renewInvoice,
-  satsFor,
 } from './service';
 import {
   cancelVendorOrder,
@@ -41,12 +39,17 @@ const delivery = z.object({
   address_text: z.string().max(300).optional(),
   note: z.string().max(300).optional(),
 });
-const moneySchema = z.object({ amount: z.number().int().min(0), currency: z.enum(['XOF', 'SAT']) });
+const moneySchema = z.object({
+  amount: z.number().int().min(0),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
 const customer = z.object({
   display_name: z.string().min(2).max(60),
   phone_e164: z
     .string()
-    .regex(/^\+[1-9][0-9]{7,14}$/, 'Use the international format, e.g. +221771234567'),
+    .regex(/^\+[1-9][0-9]{7,14}$/, 'Use the international format, e.g. +14155550123'),
+  // Where Stripe sends the receipt. Optional.
+  email: z.string().trim().max(254).pipe(z.email()).optional(),
 });
 const cartQuoteBody = z.strictObject({ items: z.array(cartItem).min(1).max(20), delivery });
 const orderBody = z.strictObject({
@@ -86,24 +89,14 @@ export const ordersModule: FastifyPluginAsync = async (app) => {
     const body = cartQuoteBody.parse(req.body);
     const vendor = await findVendorBySlug(ctx(), req.params.slug);
     const q = await quoteCart(ctx(), vendor, body);
-    const { totalSat, quote } = await satsFor(ctx(), q.currency, q.total);
     return {
       lines: q.lines.map((l) => lineMoney(q, l)),
       subtotal: money(q.subtotal, q.currency),
       delivery_fee: money(q.deliveryFee, q.currency),
       discount: money(q.discount, q.currency),
       total: money(q.total, q.currency),
-      total_sat: totalSat,
-      rate: quote
-        ? {
-            xof_per_btc: Math.floor(quote.xofPerBtcCents / 100),
-            source: quote.source,
-            quoted_at: iso(quote.fetchedAt),
-          }
-        : null,
     };
   });
-
   app.post('/api/v1/orders', async (req, reply) => {
     const body = orderBody.parse(req.body);
     const vendor = await findVendorBySlug(ctx(), body.store_slug);
@@ -132,17 +125,22 @@ export const ordersModule: FastifyPluginAsync = async (app) => {
     return checkoutStatus(ctx(), req.params.token);
   });
 
-  app.post<{ Params: { token: string } }>('/api/v1/checkout/:token/invoice', async (req, reply) => {
-    const order = await findOrderByToken(ctx(), req.params.token);
-    const res = await withIdempotency(ctx(), `order:${order.id}`, idemKey(req), {}, async () => ({
-      status: 201,
-      body: await renewInvoice(ctx(), req.params.token),
-    }));
-    return reply.code(res.status).send(res.body);
-  });
-
+  // The Stripe Checkout Session the customer pays on: the live one, or a new one. The browser then goes to its url.
+  app.post<{ Params: { token: string } }>(
+    '/api/v1/checkout/:token/session',
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const { payment, created } = await createCheckoutSession(ctx(), req.params.token);
+      reply.header('Cache-Control', 'no-store');
+      return reply.code(created ? 201 : 200).send({
+        checkout_url: payment.checkoutUrl,
+        expires_at: paymentView(payment).expires_at,
+        payment_id: payment.id,
+      });
+    },
+  );
   // Server-Sent Events. A signal (LISTEN/NOTIFY) on every order event makes it look at once; the slow poll
-  // (SSE_POLL_MS) covers a lost LISTEN connection and invoice expiry, which has no event.
+  // (SSE_POLL_MS) covers a lost LISTEN connection and checkout expiry, which has no event.
   app.get<{ Params: { token: string } }>('/api/v1/checkout/:token/events', async (req, reply) => {
     const order = await findOrderByToken(ctx(), req.params.token);
     reply.hijack();
@@ -177,7 +175,7 @@ export const ordersModule: FastifyPluginAsync = async (app) => {
         const s = await checkoutStatus(ctx(), req.params.token);
         const data = JSON.stringify({
           status: s.status,
-          invoice: { status: s.invoice_status, expires_at: s.expires_at },
+          payment: { status: s.payment_status, expires_at: s.expires_at },
           paid_at: s.paid_at,
           fulfilled_at: s.fulfilled_at,
         });
@@ -250,7 +248,6 @@ export const ordersModule: FastifyPluginAsync = async (app) => {
             number: created.order.number,
             checkout_url: created.checkout_url,
             total: created.order.total,
-            total_sat: created.order.total_sat,
             expires_at: created.order.expires_at,
           },
         };

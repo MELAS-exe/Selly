@@ -81,8 +81,8 @@ const TOOLKIT = [
   },
   {
     title: 'Direct payments',
-    sub: 'Lightning to your wallet',
-    text: 'Accept fast Lightning payments directly to your wallet, without adding another step for your customers.',
+    sub: 'Cards and more, via Stripe',
+    text: 'Customers pay on a secure Stripe page, by card or with the local methods Stripe offers, and the money goes to your Stripe account. You get an email for every order.',
     img: 'payments',
   },
 ];
@@ -99,11 +99,11 @@ function GalleryPhoto({ src, alt }: { src: string; alt: string }) {
 
 const TICKER = [
   'One link to share',
-  'Paid in bitcoin',
+  'Paid by card, securely',
   'Stock that keeps itself',
   'An assistant that answers',
-  'Straight to your wallet',
-  'Made for Dakar',
+  'Email alerts on every order',
+  'Made for sellers everywhere',
 ];
 
 export function Landing() {
@@ -248,12 +248,13 @@ export function Landing() {
             <FlipLine i={2} text="More sales." />
           </h1>
           <p className="hero-lede split-wait pv-sans text-sm md:text-base max-w-md leading-relaxed text-black/70 uppercase tracking-widest mb-16">
-            Selly puts your catalog, a sales assistant, and direct payments in one simple link.
+            Selly puts your catalog, a sales assistant, and secure Stripe payments in one simple
+            link.
           </p>
           <div className="split-wait flex flex-col items-center gap-4">
             <div className="hero-rule w-px h-16 bg-[#111]"></div>
             <a
-              href="/app/login"
+              href="/app/signup"
               className="pv-sans text-xs uppercase tracking-[0.2em] font-medium pointer-events-auto hover:text-[#8AAE4A] transition-colors"
             >
               <span className="hero-cta-text">Create your shop</span>{' '}
@@ -308,18 +309,18 @@ export function Landing() {
             >
               <Lit text='"A ready-to-share storefront, a helpful sales assistant, and' />
               <span className="italic text-[#8AAE4A]">
-                <Lit text="payment" from={10} />
+                <Lit text="payments" from={10} />
               </span>
-              <Lit text='direct to your wallet."' from={11} />
+              <Lit text='through Stripe."' from={11} />
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 pv-sans text-sm leading-relaxed text-black/70">
               <p data-anim="lines">
                 Set up a simple online shop for the products you already sell. Share one link on
-                WhatsApp, Instagram, or wherever your customers find you.
+                your social profile, a message, or wherever your customers find you.
               </p>
               <p data-anim="lines">
                 Selly keeps your catalog and stock visible, helps customers choose what to order,
-                and sends Lightning payments straight to your wallet.
+                and takes card payments through Stripe.
               </p>
             </div>
           </div>
@@ -591,7 +592,7 @@ export function Landing() {
                   <div data-anim="chars" className="text-black font-medium mb-1">
                     Share
                   </div>
-                  <div>WhatsApp, Instagram, anywhere</div>
+                  <div>Messages, social media, anywhere</div>
                 </div>
               </div>
               <div className="flex gap-6 group">
@@ -600,7 +601,7 @@ export function Landing() {
                   <div data-anim="chars" className="text-black font-medium mb-1">
                     Get paid
                   </div>
-                  <div>Lightning payments to your wallet</div>
+                  <div>Card payments through Stripe</div>
                 </div>
               </div>
             </div>
@@ -621,17 +622,17 @@ export function Landing() {
           <div className="lg:col-span-5 flex flex-col justify-center lg:pl-8 pt-4 lg:pt-0">
             <div className="mb-12">
               <p data-anim="lines" className="pv-sans text-sm leading-relaxed text-black/60 mb-6">
-                Sign in with a Nostr key, name your shop and connect your wallet. Your shop is live
-                in a few minutes, with a 14-day free trial.
+                Sign up with your email, name your shop and connect Stripe. Your shop is live in a
+                few minutes, with a 14-day free trial.
               </p>
               <div className="inline-flex items-center gap-3 pv-sans text-[9px] uppercase tracking-[0.2em] px-4 py-2 border border-[#1111111f]">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#8AAE4A] pv-pulse motion-loop"></span>
-                Built for sellers in Senegal
+                Built for small sellers worldwide
               </div>
             </div>
             <div className="flex flex-col gap-6">
               <a
-                href="/app/login"
+                href="/app/signup"
                 className="mt-6 relative overflow-clip group pv-sans text-xs uppercase tracking-[0.2em] font-medium border border-[#173B32] py-5 px-8 text-[#173B32] hover:text-[#F6F4F0] transition-colors duration-(--dur-ui) w-full text-center cursor-pointer"
               >
                 <span className="relative z-10">
@@ -657,7 +658,7 @@ export function Landing() {
               </a>
               <p className="pv-sans text-xs text-black/50 text-center">
                 Nothing to pay now.{' '}
-                <a href="/tarifs" className="underline underline-offset-4 hover:text-[#173B32]">
+                <a href="/pricing" className="underline underline-offset-4 hover:text-[#173B32]">
                   See pricing
                 </a>
               </p>
@@ -668,10 +669,10 @@ export function Landing() {
       <footer className="py-12 px-6 md:px-12 max-w-7xl mx-auto w-full border-x border-t border-b border-[#1111111f] flex flex-col md:flex-row justify-between items-center gap-8">
         <img src="/brand/selly-wordmark.png" alt="Selly" className="foot-mark h-9 w-auto" />
         <div className="flex gap-8 pv-sans text-[10px] uppercase tracking-widest text-black/50">
-          <a href="/app/login" className="hover:text-[#173B32] transition-colors">
+          <a href="/app/signup" className="hover:text-[#173B32] transition-colors">
             Get started
           </a>
-          <a href="/tarifs" className="hover:text-[#173B32] transition-colors">
+          <a href="/pricing" className="hover:text-[#173B32] transition-colors">
             Pricing
           </a>
           <a href="#how-it-works" className="hover:text-[#173B32] transition-colors">

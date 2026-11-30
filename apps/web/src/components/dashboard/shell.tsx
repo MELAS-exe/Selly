@@ -7,16 +7,14 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { langOf, translator } from '@/lib/i18n';
-import { LangProvider } from '../lang';
+import { LangProvider, useT } from '../lang';
 import { DashboardProvider, useDashboard, useResource } from './data';
 import { fmtAgo, initials, setDashboardLang } from './format';
 import {
   Bell,
-  Bot,
-  CircleHelp,
   type IconComponent,
-  ImagePlus,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -25,7 +23,6 @@ import {
   Settings2,
   ShoppingBag,
   TriangleAlert,
-  Wallet,
   X,
   Zap,
 } from './icons';
@@ -83,40 +80,40 @@ function Frame({ children }: { children: ReactNode }) {
 
   // The vendor's language (lib/i18n.ts): for the format helpers, and for every page through LangProvider.
   const lang = langOf(vendor?.locale);
-  setDashboardLang(lang);
+  setDashboardLang(lang, vendor?.locale);
   const t = translator(lang);
   const waiting = (chats.data?.data ?? []).filter((c) => c.mode === 'human' || c.unread_count > 0);
   const nav: NavItem[] = [
     { href: '/app', label: t('Accueil', 'Home'), icon: LayoutDashboard },
     {
-      href: '/app/commandes',
+      href: '/app/orders',
       label: t('Commandes', 'Orders'),
       icon: ShoppingBag,
       count: toShip.data?.data.length,
     },
     {
-      href: '/app/discussions',
+      href: '/app/conversations',
       label: t('Discussions', 'Chats'),
       icon: MessageCircle,
       count: waiting.length,
     },
     // Drafts left to check (made outside a conversation with Selly) wait at the top of the catalogue.
     {
-      href: '/app/catalogue',
-      label: t('Catalogue', 'Catalogue'),
+      href: '/app/catalog',
+      label: t('Catalogue', 'Catalog'),
       icon: Package,
       count: drafts.data?.data.length,
     },
-    { href: '/app/portefeuille', label: t('Portefeuille', 'Wallet'), icon: Wallet },
-    { href: '/app/abonnement', label: t('Abonnement', 'Subscription'), icon: Zap },
+    { href: '/app/payouts', label: t('Versements', 'Payouts'), icon: Landmark },
+    { href: '/app/billing', label: t('Abonnement', 'Billing'), icon: Zap },
   ];
   const settings: NavItem = {
-    href: '/app/reglages',
+    href: '/app/settings',
     label: t('Réglages', 'Settings'),
     icon: Settings2,
   };
   const security: NavItem = {
-    href: '/app/securite',
+    href: '/app/security',
     label: t('Sécurité', 'Security'),
     icon: KeyRound,
   };
@@ -177,7 +174,7 @@ function Frame({ children }: { children: ReactNode }) {
         <span className={kind === 'mobile' ? 'mobile-nav-label' : undefined}>{item.label}</span>
         {kind !== 'mobile' && item.count ? <span className="nav-count">{item.count}</span> : null}
         {kind === 'mobile' && item.count ? (
-          <i className="dot" aria-label={`${item.count} en attente`} />
+          <i className="dot" aria-label={t(`${item.count} en attente`, `${item.count} waiting`)} />
         ) : null}
       </Link>
     );
@@ -200,7 +197,7 @@ function Frame({ children }: { children: ReactNode }) {
           </nav>
           <div className="side-spacer" />
           <div className="store-card">
-            <small>{t('Mini-boutique', 'Mini-shop')}</small>
+            <small>{t('Boutique en ligne', 'Online shop')}</small>
             <div className="store-name">{name}</div>
             {vendor && (
               <a className="store-url" href={vendor.store_url} target="_blank" rel="noreferrer">
@@ -230,10 +227,7 @@ function Frame({ children }: { children: ReactNode }) {
                   ? t('Boutique de démonstration', 'Demo shop')
                   : vendor?.live
                     ? t('En ligne', 'Online')
-                    : vendor?.live_blockers.includes('wallet_missing') &&
-                        !vendor.live_blockers.some((b) => b.startsWith('subscription_'))
-                      ? t('Non publiée', 'Not published')
-                      : t('Hors ligne', 'Offline')}
+                    : t('Hors ligne', 'Offline')}
               </span>
             </div>
             <button
@@ -324,19 +318,6 @@ function Frame({ children }: { children: ReactNode }) {
                   </div>
                 )}
               </div>
-              <a
-                className="icon-button"
-                aria-label={t(
-                  'Aide : payer et recevoir en bitcoin',
-                  'Help: paying and getting paid in bitcoin',
-                )}
-                title={t('Aide', 'Help')}
-                href="/aide/payer-en-bitcoin"
-                target="_blank"
-                rel="noreferrer"
-              >
-                <CircleHelp size={17} />
-              </a>
             </div>
           </header>
           <div className="content">
@@ -365,9 +346,7 @@ function Frame({ children }: { children: ReactNode }) {
         </nav>
         {menuOpen && (
           <div className="sheet" role="dialog" aria-label={t('Plus', 'More')}>
-            {[nav[4], nav[5], nav[6], nav[7], settings, security].map(
-              (item) => item && link(item, 'sheet'),
-            )}
+            {[nav[4], nav[5], settings, security].map((item) => item && link(item, 'sheet'))}
             <button type="button" className="nav-item" onClick={signOut}>
               <LogOut size={16} /> {t('Se déconnecter', 'Sign out')}
             </button>
@@ -381,34 +360,54 @@ function Frame({ children }: { children: ReactNode }) {
 /** Why the shop is offline or not taking orders, with the way to fix it (Vendor.live_blockers). */
 function LiveBanner() {
   const { vendor } = useDashboard();
+  const t = useT();
   if (!vendor || (vendor.live && vendor.live_blockers.length === 0)) return null;
   const b = vendor.live_blockers;
-  // The plan comes first: a closed shop is closed, with or without a wallet.
+  // The plan comes first: a closed shop is closed, with or without payouts.
   const [text, href, cta] = b.includes('subscription_suspended')
     ? [
-        'Votre essai ou votre formule est terminé : la boutique est fermée et son lien ne s’ouvre plus. Tout reste ici, choisissez une formule pour la rouvrir.',
-        '/app/abonnement',
-        'Choisir une formule',
+        t(
+          'Votre essai ou votre formule est terminé : la boutique est fermée et son lien ne s’ouvre plus. Tout reste ici, choisissez une formule pour la rouvrir.',
+          'Your trial or plan has ended: the shop is closed and its link no longer opens. Everything is kept here. Choose a plan to reopen it.',
+        ),
+        '/app/billing',
+        t('Choisir une formule', 'Choose a plan'),
       ]
     : b.includes('subscription_required')
       ? [
-          'Choisissez une formule pour mettre la boutique en ligne.',
-          '/app/abonnement',
-          'Voir les formules',
+          t(
+            'Choisissez une formule pour mettre la boutique en ligne.',
+            'Choose a plan to put the shop online.',
+          ),
+          '/app/billing',
+          t('Voir les formules', 'See the plans'),
         ]
-      : b.includes('wallet_missing')
+      : b.includes('payouts_missing')
         ? [
-            'Votre boutique n’est pas encore publiée : liez un portefeuille pour l’ouvrir aux clients. En attendant, préparez-la et ouvrez-la en aperçu.',
-            '/app/portefeuille',
-            'Lier un portefeuille',
+            t(
+              'Votre boutique ne peut pas encore encaisser : configurez vos versements avec Stripe pour accepter les commandes. En attendant, préparez-la et ouvrez-la en aperçu.',
+              'Your shop cannot take payments yet: set up payouts with Stripe to accept orders. Meanwhile, prepare it and open it in preview.',
+            ),
+            '/app/payouts',
+            t('Configurer les versements', 'Set up payouts'),
           ]
-        : b.includes('wallet_degraded')
+        : b.includes('payouts_restricted')
           ? [
-              'Votre portefeuille ne répond plus : les clients ne peuvent pas payer.',
-              '/app/portefeuille',
-              'Vérifier',
+              t(
+                'Stripe demande des informations supplémentaires : les clients ne peuvent pas payer tant que ce n’est pas réglé.',
+                'Stripe needs more information: customers cannot pay until it is sorted out.',
+              ),
+              '/app/payouts',
+              t('Voir ce qui manque', 'See what is missing'),
             ]
-          : ['Votre boutique est momentanément hors ligne.', '/app/reglages', 'Réglages'];
+          : [
+              t(
+                'Votre boutique est momentanément hors ligne.',
+                'Your shop is temporarily offline.',
+              ),
+              '/app/settings',
+              t('Réglages', 'Settings'),
+            ];
   return (
     <div className="banner alert" role="status">
       <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>

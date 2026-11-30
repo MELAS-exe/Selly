@@ -32,7 +32,17 @@ describe('money', () => {
     expect(applyBps(999, 0)).toBe(0);
   });
   it('sums one currency only', () => {
-    expect(sumMoney([{ amount: 1, currency: 'USD' }, { amount: 2, currency: 'USD' }]).amount).toBe(3);
-    expect(() => sumMoney([{ amount: 1, currency: 'USD' }, { amount: 2, currency: 'EUR' }])).toThrow();
+    expect(
+      sumMoney([
+        { amount: 1, currency: 'USD' },
+        { amount: 2, currency: 'USD' },
+      ]).amount,
+    ).toBe(3);
+    expect(() =>
+      sumMoney([
+        { amount: 1, currency: 'USD' },
+        { amount: 2, currency: 'EUR' },
+      ]),
+    ).toThrow();
   });
 });

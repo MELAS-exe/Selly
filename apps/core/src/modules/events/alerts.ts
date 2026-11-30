@@ -1,13 +1,12 @@
 // Alerts outside the dashboard (architecture.md sections 3.4, 3.7 and 6.6): Web Push to the vendor's installed
-// PWA, an email to a confirmed address (email.ts), and a Nostr direct message (NIP-17) for plans that include it. The dashboard stream already shows every
-// notification; these reach a vendor who is not looking.
+// PWA, and an email to a confirmed address (email.ts) for plans that include it. The dashboard stream already shows
+// every notification; these reach a vendor who is not looking.
 //
 // The worker runs on the job leader. It claims each notification before sending (delivered_at), so a restart never
 // sends one twice; a lost alert is acceptable, a duplicate one is noise. Only some types are worth an alert.
 import { core } from '@selly/db';
 import { and, asc, eq, isNull } from '@selly/db/orm';
-import * as nip17 from 'nostr-tools/nip17';
-import { SimplePool } from 'nostr-tools/pool';
+import { formatMoney, isSupportedCurrency } from '@selly/money';
 import { sendNotification } from 'web-push';
 import type { Context } from '../../context';
 import { alertSettings } from '../catalog/store';
@@ -25,10 +24,10 @@ export interface Alert {
   tag: string;
 }
 
-const xof = (n: unknown) =>
-  `${Number(n ?? 0)
-    .toLocaleString('fr-FR')
-    .replace(/\u202f|\u00a0/g, ' ')} FCFA`;
+const amountText = (total: { amount?: number; currency?: string } | undefined) =>
+  total && typeof total.amount === 'number' && total.currency && isSupportedCurrency(total.currency)
+    ? formatMoney(total.amount, total.currency)
+    : 'The full amount';
 
 /** The alert for a notification, or null when this type is only shown on the dashboard. */
 export function alertFor(
@@ -38,60 +37,58 @@ export function alertFor(
   const d = n.data as Record<string, unknown>;
   const app = `${appBaseUrl}/app`;
   switch (n.type) {
-    case 'order.paid': {
-      const total = d.total as { amount?: number; currency?: string } | undefined;
-      const amount = total?.currency === 'SAT' ? `${total.amount} sats` : xof(total?.amount);
+    case 'order.paid':
       return {
-        title: `Commande ${d.number} payée`,
-        body: `${amount} reçus sur votre portefeuille. Préparez la livraison.`,
-        url: `${app}/commandes/${d.order_id}`,
+        title: `Order ${d.number} paid`,
+        body: `${amountText(d.total as { amount?: number; currency?: string } | undefined)} paid by card. Get the order ready.`,
+        url: `${app}/orders/${d.order_id}`,
         tag: `order-${d.order_id}`,
       };
-    }
     case 'conversation.handoff':
       return {
-        title: 'Un client veut vous parler',
-        body: String(d.title ?? d.summary ?? 'Ouvrez la discussion pour répondre.'),
-        url: `${app}/discussions/${d.conversation_id ?? ''}`,
+        title: 'A customer wants to talk to you',
+        body: String(d.title ?? d.summary ?? 'Open the conversation to reply.'),
+        url: `${app}/conversations/${d.conversation_id ?? ''}`,
         tag: `chat-${d.conversation_id ?? n.id}`,
       };
     case 'conversation.new':
       return {
-        title: 'Nouveau message',
-        body: String(d.title ?? 'Un client vous a écrit.'),
-        url: `${app}/discussions/${d.conversation_id ?? ''}`,
+        title: 'New message',
+        body: String(d.title ?? 'A customer wrote to you.'),
+        url: `${app}/conversations/${d.conversation_id ?? ''}`,
         tag: `chat-${d.conversation_id ?? n.id}`,
       };
-    case 'wallet.degraded':
+    case 'payouts.updated':
+      if (d.status !== 'restricted') return null;
       return {
-        title: 'Votre portefeuille ne répond pas',
-        body: 'Les clients ne peuvent pas payer tant qu’il est hors ligne. Ouvrez votre application de portefeuille.',
-        url: `${app}/portefeuille`,
-        tag: 'wallet',
+        title: 'Your payouts need attention',
+        body: 'Stripe needs more information before customers can pay your shop. Open your payout settings.',
+        url: `${app}/payouts`,
+        tag: 'payouts',
       };
     case 'subscription.updated': {
-      const sub = `${app}/abonnement`;
+      const sub = `${app}/billing`;
       if (d.reason === 'reminder')
         return {
           title:
             d.days_left === 1
-              ? 'Votre abonnement se termine demain'
-              : `Votre abonnement se termine dans ${d.days_left} jours`,
-          body: 'Renouvelez en quelques secondes avec votre portefeuille.',
+              ? 'Your subscription ends tomorrow'
+              : `Your subscription ends in ${d.days_left} days`,
+          body: 'Renew in a few seconds with your card.',
           url: sub,
           tag: 'subscription',
         };
       if (d.reason === 'status' && d.status === 'grace')
         return {
-          title: 'Abonnement expiré',
-          body: 'Votre boutique reste ouverte 7 jours. Renouvelez pour ne rien perdre.',
+          title: 'Subscription expired',
+          body: 'Your shop stays open for 7 days. Renew to keep everything running.',
           url: sub,
           tag: 'subscription',
         };
       if (d.reason === 'status' && d.status === 'suspended')
         return {
-          title: 'Boutique fermée',
-          body: 'Les clients ne peuvent plus commander. Renouvelez pour la rouvrir.',
+          title: 'Shop closed',
+          body: 'Customers can no longer order. Renew to reopen it.',
           url: sub,
           tag: 'subscription',
         };
@@ -101,7 +98,6 @@ export function alertFor(
       return null;
   }
 }
-
 // ---------------------------------------------------------------------------------------------- senders
 
 export interface PushTarget {
@@ -113,10 +109,6 @@ export interface PushTarget {
 export interface PushSender {
   /** `gone`: the browser unsubscribed (404 or 410); the subscription is dropped. */
   send(target: PushTarget, alert: Alert): Promise<{ gone: boolean }>;
-}
-
-export interface DmSender {
-  send(recipientPubkey: string, text: string): Promise<void>;
 }
 
 export function webPushSender(config: {
@@ -148,24 +140,8 @@ export function webPushSender(config: {
   };
 }
 
-/** NIP-17 private direct messages from the platform's Nostr key, to the relays given. */
-export function nostrDmSender(secretKeyHex: string, relays: string[]): DmSender | null {
-  if (!/^[0-9a-f]{64}$/.test(secretKeyHex) || relays.length === 0) return null;
-  const sk = Buffer.from(secretKeyHex, 'hex');
-  const pool = new SimplePool();
-  return {
-    async send(recipientPubkey, text) {
-      const wrap = nip17.wrapEvent(sk, { publicKey: recipientPubkey }, text);
-      const results = await Promise.allSettled(pool.publish(relays, wrap));
-      if (!results.some((r) => r.status === 'fulfilled'))
-        throw new Error('no relay accepted the direct message');
-    },
-  };
-}
-
 export interface AlertSenders {
   push: PushSender | null;
-  dm: DmSender | null;
   email?: EmailSender | null;
 }
 
@@ -181,7 +157,6 @@ export async function deliverAlerts(ctx: Context, senders: AlertSenders) {
     .orderBy(asc(vn.id))
     .limit(100);
   let pushed = 0;
-  let dms = 0;
   let emails = 0;
   for (const n of rows) {
     const claimed = await ctx.db
@@ -222,29 +197,17 @@ export async function deliverAlerts(ctx: Context, senders: AlertSenders) {
     }
 
     if (senders.email && settings.email.enabled && settings.email.address) {
-      try {
-        await senders.email.send(alertEmail(settings.email.address, alert));
-        emails++;
-      } catch (err) {
-        ctx.log.warn({ err: String(err), vendorId: n.vendorId }, 'email alert not sent');
-      }
-    }
-
-    if (senders.dm && settings.nostr_dm.enabled && settings.nostr_dm.pubkey) {
-      // The plan must still include it: a shop that moved down to Starter stops getting them.
+      // The plan must include it: a shop that moved down to Starter stops getting them.
       const sub = await currentSubscription(ctx, n.vendorId);
-      if (sub?.limits.nostr_dm_alerts) {
+      if (sub?.limits.email_alerts) {
         try {
-          await senders.dm.send(
-            settings.nostr_dm.pubkey,
-            `${alert.title}\n${alert.body}\n${alert.url}`,
-          );
-          dms++;
+          await senders.email.send(alertEmail(settings.email.address, alert));
+          emails++;
         } catch (err) {
-          ctx.log.warn({ err: String(err), vendorId: n.vendorId }, 'Nostr alert not sent');
+          ctx.log.warn({ err: String(err), vendorId: n.vendorId }, 'email alert not sent');
         }
       }
     }
   }
-  return { checked: rows.length, pushed, dms, emails };
+  return { checked: rows.length, pushed, emails };
 }

@@ -1,26 +1,31 @@
 import type { CSSProperties } from 'react';
-import { formatMoney, formatSats } from '@/lib/format';
+import { formatMoney } from '@/lib/format';
+import type { Lang } from '@/lib/i18n';
 
 /**
- * NumberRoll: an amount whose digits roll to their new value (FCFA totals, sats).
+ * NumberRoll: an amount whose digits roll to their new value (order totals).
  *
  * Each digit is a reel of 0-9 moved with a transform; separators stay still. Columns are
- * keyed from the right, so 9 500 to 45 000 rolls the units, tens and hundreds and simply adds
+ * keyed from the right, so 9,500 to 45,000 rolls the units, tens and hundreds and simply adds
  * the new left digits. The formatted text is always in the DOM for assistive technology, and
  * readable from the first frame. No hooks: works in server and client components.
  *
- * Usage: <NumberRoll value={quote.total.amount} kind="xof" className="text-3xl font-bold" />
+ * Usage: <NumberRoll amount={quote.total.amount} currency={quote.total.currency} className="text-3xl font-bold" />
  */
 export function NumberRoll({
-  value,
-  kind,
+  amount,
+  currency,
+  lang = 'en',
   className = '',
 }: {
-  value: number;
-  kind: 'xof' | 'sats';
+  /** Minor units. */
+  amount: number;
+  /** ISO 4217. */
+  currency: string;
+  lang?: Lang;
   className?: string;
 }) {
-  const text = kind === 'xof' ? formatMoney({ amount: value, currency: 'XOF' }) : formatSats(value);
+  const text = formatMoney({ amount, currency }, lang);
   const chars = [...text];
   return (
     <span className={`tnum inline-block whitespace-nowrap ${className}`}>

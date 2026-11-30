@@ -1,4 +1,4 @@
-// In-memory stand-in for core's internal API, for tests and the local demo before core exists
+// In-memory stand-in for core's internal API, for tests and the local demo without core
 // (architecture.md section 12.2: "Dev 2: the scripted LLM provider, a mock core").
 // It follows the same contract as HttpCoreClient and enforces the same rules that matter to the agent:
 // totals come from here, discounts are capped, stock is reserved by orders.
@@ -48,7 +48,7 @@ interface FakeProduct {
   title: string;
   description: string;
   category: string | null;
-  priceXof: number;
+  priceMinor: number;
   variants: FakeVariant[];
   status: 'active' | 'hidden' | 'archived';
 }
@@ -56,7 +56,6 @@ interface FakeOrder {
   number: string;
   status: OrderStatus;
   total: number;
-  totalSat: number;
   customerName: string;
   items: { variant_id: string; quantity: number }[];
   createdAt: Date;
@@ -68,8 +67,10 @@ interface FakeOrder {
 }
 
 export const FAKE_VENDOR_ID = '0193a000-0000-7000-8000-000000000001';
+export const FAKE_ACCOUNT_ID = '0193a000-0000-7000-8000-0000000000a1';
 export const FAKE_VENDOR_SESSION = 'dev-vendor-session';
-const XOF_PER_BTC = 59_036_130; // example rate of architecture.md section 4.5
+/** The demo shop sells in US dollars: amounts are cents (15000 is $150.00). */
+export const FAKE_CURRENCY = 'USD';
 
 const normalise = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
@@ -92,7 +93,7 @@ export class FakeCore implements CoreClient {
     if (id !== FAKE_VENDOR_ID) throw new CoreError(404, 'NOT_FOUND', null);
   }
   private productUrl(p: FakeProduct) {
-    return `${this.appBaseUrl}/s/awa-style/p/${p.slug}`;
+    return `${this.appBaseUrl}/s/maple-and-co/p/${p.slug}`;
   }
   private imageUrl(p: FakeProduct) {
     return `${this.appBaseUrl}/demo/${p.slug}.webp`;
@@ -114,14 +115,14 @@ export class FakeCore implements CoreClient {
   }
 
   async getVendorBySlug(slug: string): Promise<VendorLookup> {
-    if (slug !== 'awa-style') throw new CoreError(404, 'NOT_FOUND', null);
+    if (slug !== 'maple-and-co') throw new CoreError(404, 'NOT_FOUND', null);
     return {
       vendor_id: FAKE_VENDOR_ID,
       slug,
-      display_name: 'Awa Style',
+      display_name: 'Maple & Co',
       store_status: this.storeStatus,
       chat_enabled: this.chatEnabled,
-      locale: 'fr',
+      locale: 'en-US',
     };
   }
 
@@ -129,32 +130,35 @@ export class FakeCore implements CoreClient {
     this.vendor(vendorId);
     return {
       vendor_id: FAKE_VENDOR_ID,
-      display_name: 'Awa Style',
-      slug: 'awa-style',
-      locale: 'fr',
-      pricing_currency: 'XOF',
+      display_name: 'Maple & Co',
+      slug: 'maple-and-co',
+      locale: 'en-US',
+      currency: FAKE_CURRENCY,
       tone: 'friendly',
       negotiation: { mode: 'allow', max_discount_pct: 10 },
       delivery: {
         zones: [
-          { id: 'dakar-plateau', label: 'Dakar Plateau', fee: { amount: 1000, currency: 'XOF' } },
           {
-            id: 'dakar-banlieue',
-            label: 'Banlieue (Pikine, Guédiawaye)',
-            fee: { amount: 2000, currency: 'XOF' },
+            id: 'city-center',
+            label: 'City center',
+            fee: { amount: 1000, currency: FAKE_CURRENCY },
           },
-          { id: 'thies', label: 'Thiès', fee: { amount: 3500, currency: 'XOF' } },
+          { id: 'suburbs', label: 'Suburbs', fee: { amount: 2000, currency: FAKE_CURRENCY } },
+          {
+            id: 'nearby-town',
+            label: 'Nearby town',
+            fee: { amount: 3500, currency: FAKE_CURRENCY },
+          },
         ],
-        pickup: { available: true, address_text: 'Marché Sandaga, boutique 12' },
+        pickup: { available: true, address_text: 'Market Hall, stall 12' },
       },
-      hours: [{ days: 'lun-sam', open: '09:00', close: '20:00' }],
+      hours: [{ days: 'mon-fri', open: '09:00', close: '20:00' }],
       policies: {
-        returns: 'Échange sous 3 jours si l’article n’a pas été porté.',
-        payment: 'Paiement en bitcoin (Lightning) à la commande.',
+        returns: 'Exchange within 3 days if the item has not been worn.',
+        payment: 'Pay by card through a secure Stripe checkout link when you order.',
       },
-      whatsapp_link: 'https://wa.me/221770000000',
-      store_url: `${this.appBaseUrl}/s/awa-style`,
-      languages: ['fr', 'en'],
+      contact_phone_e164: '+14155550100',
+      store_url: `${this.appBaseUrl}/s/maple-and-co`,
     };
   }
 
@@ -166,7 +170,7 @@ export class FakeCore implements CoreClient {
       plan_id: 'pro',
       subscription_status: 'trialing',
       agent_enabled: true,
-      features: { voice_notes: true, nostr_dm_alerts: true },
+      features: { voice_notes: true, email_alerts: true },
       limits: { products: 200, agent_turns_per_month: 1500, drafts_per_month: 100 },
       usage: {
         products: this.products.length,
@@ -214,14 +218,14 @@ export class FakeCore implements CoreClient {
           words.length === 0 ? 1 : words.filter((w) => hay.includes(w.replace(/s$/, ''))).length;
         return { p, score };
       })
-      .filter(({ p, score }) => score > 0 && (!q.max_price_xof || p.priceXof <= q.max_price_xof))
+      .filter(({ p, score }) => score > 0 && (!q.max_price || p.priceMinor <= q.max_price))
       .sort((a, b) => b.score - a.score)
       .slice(0, Math.min(q.limit ?? 5, 5));
     return {
       results: scored.map(({ p }) => ({
         product_id: p.id,
         title: p.title,
-        price: { amount: p.priceXof, currency: 'XOF' },
+        price: { amount: p.priceMinor, currency: FAKE_CURRENCY },
         image_url: this.imageUrl(p),
         url: this.productUrl(p),
         variants: p.variants
@@ -253,14 +257,14 @@ export class FakeCore implements CoreClient {
       title: p.title,
       description: p.description,
       category: p.category,
-      price: { amount: p.priceXof, currency: 'XOF' },
+      price: { amount: p.priceMinor, currency: FAKE_CURRENCY },
       images: [{ url: this.imageUrl(p), width: 640, height: 800, dominant: '#1a1a1a' }],
       availability: availability(total),
       options,
       variants: p.variants.map((v) => ({
         id: v.id,
         options: v.options,
-        price: { amount: p.priceXof, currency: 'XOF' },
+        price: { amount: p.priceMinor, currency: FAKE_CURRENCY },
         availability: availability(v.onHand - v.reserved),
         available: v.onHand - v.reserved,
       })),
@@ -277,8 +281,8 @@ export class FakeCore implements CoreClient {
         title: product.title,
         options: variant.options,
         quantity: it.quantity,
-        unit_price: { amount: product.priceXof, currency: 'XOF' as const },
-        line_total: { amount: product.priceXof * it.quantity, currency: 'XOF' as const },
+        unit_price: { amount: product.priceMinor, currency: FAKE_CURRENCY },
+        line_total: { amount: product.priceMinor * it.quantity, currency: FAKE_CURRENCY },
       };
     });
     const subtotal = lines.reduce((s, l) => s + l.line_total.amount, 0);
@@ -298,10 +302,10 @@ export class FakeCore implements CoreClient {
     const discount = Math.floor((subtotal * applied) / 100);
     return {
       lines,
-      subtotal: { amount: subtotal, currency: 'XOF' },
-      delivery_fee: { amount: deliveryFee, currency: 'XOF' },
-      discount: { amount: discount, currency: 'XOF' },
-      total: { amount: subtotal - discount + deliveryFee, currency: 'XOF' },
+      subtotal: { amount: subtotal, currency: FAKE_CURRENCY },
+      delivery_fee: { amount: deliveryFee, currency: FAKE_CURRENCY },
+      discount: { amount: discount, currency: FAKE_CURRENCY },
+      total: { amount: subtotal - discount + deliveryFee, currency: FAKE_CURRENCY },
       max_discount_pct: max,
       applied_discount_pct: applied,
       delivery_included: d !== undefined,
@@ -338,7 +342,6 @@ export class FakeCore implements CoreClient {
       number: this.nextNumber(),
       status: 'pending_payment',
       total: body.expected_total.amount,
-      totalSat: Math.ceil((body.expected_total.amount * 100_000_000) / XOF_PER_BTC),
       customerName: body.customer.display_name,
       items: body.items,
       createdAt: new Date(),
@@ -367,8 +370,7 @@ export class FakeCore implements CoreClient {
     return {
       number: o.number,
       checkout_url: `${this.appBaseUrl}/c/${o.publicToken}`,
-      total: { amount: o.total, currency: 'XOF' },
-      total_sat: o.totalSat,
+      total: { amount: o.total, currency: FAKE_CURRENCY },
       expires_at: new Date(o.createdAt.getTime() + 22 * 60_000).toISOString(),
     };
   }
@@ -378,7 +380,7 @@ export class FakeCore implements CoreClient {
       status: o.status,
       paid_at: o.paidAt?.toISOString() ?? null,
       fulfilled_at: o.fulfilledAt?.toISOString() ?? null,
-      total: { amount: o.total, currency: 'XOF' },
+      total: { amount: o.total, currency: FAKE_CURRENCY },
     };
   }
 
@@ -401,7 +403,7 @@ export class FakeCore implements CoreClient {
         .map((o) => ({
           number: o.number,
           status: o.status,
-          total: { amount: o.total, currency: 'XOF' },
+          total: { amount: o.total, currency: FAKE_CURRENCY },
           customer_name: o.customerName,
           created_at: o.createdAt.toISOString(),
         })),
@@ -419,7 +421,7 @@ export class FakeCore implements CoreClient {
     return this.orderView(o);
   }
 
-  /** Test helper: what core does when the invoice settles. */
+  /** Test helper: what core does when the Stripe checkout is paid. */
   markPaid(number: string) {
     const o = this.orders.find((x) => x.number === number);
     if (!o) throw new Error(`no order ${number}`);
@@ -446,10 +448,7 @@ export class FakeCore implements CoreClient {
         pending: count('pending_payment'),
         expired: count('expired'),
       },
-      revenue: {
-        xof: paid.reduce((s, o) => s + o.total, 0),
-        sat: paid.reduce((s, o) => s + o.totalSat, 0),
-      },
+      revenue: { amount: paid.reduce((s, o) => s + o.total, 0), currency: FAKE_CURRENCY },
       low_stock: this.products.flatMap((p) =>
         p.variants
           .filter((v) => v.onHand - v.reserved <= 2)
@@ -519,7 +518,7 @@ export class FakeCore implements CoreClient {
           });
       }
     } else {
-      const title = String(x.title?.value ?? 'Nouveau produit');
+      const title = String(x.title?.value ?? 'New product');
       product = {
         id: uuidv7(),
         slug: normalise(title)
@@ -528,7 +527,7 @@ export class FakeCore implements CoreClient {
         title,
         description: String(x.description?.value ?? ''),
         category: (x.category?.value as string | undefined) ?? null,
-        priceXof: Number((x.price?.value as { amount?: number } | undefined)?.amount ?? 0),
+        priceMinor: Number((x.price?.value as { amount?: number } | undefined)?.amount ?? 0),
         variants: variants.map((v) => ({
           id: uuidv7(),
           options: v.options,
@@ -551,7 +550,7 @@ export class FakeCore implements CoreClient {
       title: p.title,
       description: p.description,
       category: p.category,
-      price: { amount: p.priceXof, currency: 'XOF' },
+      price: { amount: p.priceMinor, currency: FAKE_CURRENCY },
       status: p.status,
       images: [],
       variants: p.variants.map((v) => ({
@@ -610,7 +609,7 @@ export class FakeCore implements CoreClient {
     const p = this.resolveProduct(productId);
     if (body.title) p.title = body.title;
     if (body.description !== undefined) p.description = body.description;
-    if (body.price) p.priceXof = body.price.amount;
+    if (body.price) p.priceMinor = body.price.amount;
     if (body.status) p.status = body.status;
     return this.vendorProduct(p);
   }
@@ -632,7 +631,8 @@ export class FakeCore implements CoreClient {
     return {
       valid,
       vendor_id: valid ? FAKE_VENDOR_ID : null,
-      pubkey: valid ? 'a'.repeat(64) : null,
+      account_id: valid ? FAKE_ACCOUNT_ID : null,
+      email: valid ? 'vendor@example.com' : null,
       step_up_expires_at: null,
     };
   }
@@ -653,7 +653,7 @@ function seedProducts(): FakeProduct[] {
       title: 'Robe wax noire',
       description: 'Robe longue en wax, coupe ajustée, motifs noir et or.',
       category: 'robes',
-      priceXof: 15000,
+      priceMinor: 15000,
       variants: sizes(['38', '40', '42', '44'], 'noir', [1, 3, 2, 0]),
       status: 'active',
     },
@@ -663,7 +663,7 @@ function seedProducts(): FakeProduct[] {
       title: 'Boubou bazin bleu',
       description: 'Grand boubou en bazin riche, brodé à la main.',
       category: 'boubous',
-      priceXof: 35000,
+      priceMinor: 35000,
       variants: [
         { id: uuidv7(), options: { size: 'M', color: 'bleu' }, onHand: 2, reserved: 0 },
         { id: uuidv7(), options: { size: 'L', color: 'bleu' }, onHand: 4, reserved: 0 },
@@ -676,7 +676,7 @@ function seedProducts(): FakeProduct[] {
       title: 'Baskets blanches',
       description: 'Baskets en cuir blanc, semelle confortable.',
       category: 'chaussures',
-      priceXof: 20000,
+      priceMinor: 20000,
       variants: sizes(['40', '41', '42', '43', '44'], 'blanc', [5, 5, 5, 5, 5]),
       status: 'active',
     },
@@ -684,9 +684,9 @@ function seedProducts(): FakeProduct[] {
       id: '0193a8f0-6a1e-7c3b-9a1d-3f2b1c0d4e62',
       slug: 'sac-cuir-marron',
       title: 'Sac en cuir marron',
-      description: 'Sac à main en cuir de Ngaye Mékhé.',
+      description: 'Sac à main en cuir, fait à la main.',
       category: 'sacs',
-      priceXof: 18000,
+      priceMinor: 18000,
       variants: [{ id: uuidv7(), options: { color: 'marron' }, onHand: 3, reserved: 0 }],
       status: 'active',
     },

@@ -54,7 +54,12 @@ export const orderStatus = core.enum('order_status', [
   'cancelled',
   'expired',
 ]);
-export const paymentStatus = core.enum('payment_status', ['pending', 'paid', 'expired', 'cancelled']);
+export const paymentStatus = core.enum('payment_status', [
+  'pending',
+  'paid',
+  'expired',
+  'cancelled',
+]);
 
 // ---------------------------------------------------------------- vendors and identity
 

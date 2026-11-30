@@ -35,7 +35,7 @@ export function setup(
     },
   });
 
-  async function openChat(slug = 'awa-style') {
+  async function openChat(slug = 'maple-and-co') {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/chat/sessions',

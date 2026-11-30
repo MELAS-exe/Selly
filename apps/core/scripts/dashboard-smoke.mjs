@@ -1,13 +1,10 @@
 // Smoke test of the dashboard against a running core: node scripts/dashboard-smoke.mjs http://localhost:4000
-// Signs in and creates a shop (which has no plan yet, so adding a product is refused with PLAN_LIMIT_REACHED),
-// opens the live stream, sends an agent notification and checks that the stream delivers it, then reads the
-// order list and the sales numbers.
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
-
+// Signs up and creates a shop (on its free trial), adds a product, opens the live stream, sends an agent
+// notification and checks that the stream delivers it, then reads the order list and the sales numbers.
 const base = process.argv[2] ?? 'http://localhost:4000';
 const origin = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 const token = process.env.SERVICE_TOKEN_AGENT ?? 'dev-agent-token';
-const sk = generateSecretKey();
+const id = Date.now().toString(36);
 let cookie = '';
 
 async function call(method, path, body, extra = {}) {
@@ -27,28 +24,24 @@ async function call(method, path, body, extra = {}) {
   return { status: res.status, body: text ? JSON.parse(text) : null };
 }
 
-const c = await call('POST', '/api/v1/auth/nostr/challenges', { purpose: 'sign_in' });
-await call('POST', '/api/v1/auth/nostr/sessions', {
-  challenge_id: c.body.challenge_id,
-  event: finalizeEvent(c.body.event_template, sk),
+await call('POST', '/api/v1/auth/signup', {
+  email: `dash-${id}@example.test`,
+  password: 'smoke test password',
 });
-const v = await call('POST', '/api/v1/vendors', {
-  display_name: 'Smoke Dash',
-  slug: `dash-${getPublicKey(sk).slice(0, 8)}`,
-});
-console.log('shop', v.status, v.body.live_blockers);
+const v = await call('POST', '/api/v1/vendors', { display_name: 'Smoke Dash', slug: `dash-${id}` });
+console.log('shop', v.status, v.body.currency, v.body.live_blockers);
 
 const p = await call(
   'POST',
   '/api/v1/inventory',
   {
-    title: 'Pagne tissé',
-    price: { amount: 9000, currency: 'XOF' },
+    title: 'Woven basket',
+    price: { amount: 3500, currency: v.body.currency },
     variants: [{ options: {}, on_hand: 3 }],
   },
   { 'idempotency-key': crypto.randomUUID() },
 );
-console.log('create product without a plan', p.status, p.body.code, '-', p.body.detail);
+console.log('create product', p.status, p.body.code ?? p.body.title);
 
 // Live stream on the new shop, fed by an agent notification.
 const ctrl = new AbortController();
@@ -75,7 +68,7 @@ const n = await call(
   {
     type: 'conversation.handoff',
     conversation_id: crypto.randomUUID(),
-    title: 'Fatou veut vous parler',
+    title: 'A customer wants to talk to you',
   },
   { authorization: `Bearer ${token}` },
 );
@@ -96,4 +89,5 @@ console.log(
   '| metrics',
   metrics.status,
   metrics.body.orders,
+  metrics.body.revenue,
 );

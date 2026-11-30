@@ -12,7 +12,7 @@ export type Category = typeof categories.$inferSelect;
 
 const RESERVED_SLUG = 'all';
 
-/** "Sacs à main" becomes "sacs-a-main": what a storefront link uses, /s/{store}?category={slug}. */
+/** "Hand bags" becomes "hand-bags": what a storefront link uses, /s/{store}?category={slug}. */
 export function slugifyCategory(name: string): string {
   const s = name
     .normalize('NFD')

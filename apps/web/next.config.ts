@@ -8,7 +8,7 @@ const config: NextConfig = {
   output: 'standalone',
   // Monorepo root, so the standalone build traces files from workspace packages (needed by the Docker image).
   outputFileTracingRoot: path.resolve(process.cwd(), '../..'),
-  transpilePackages: ['@selly/ui'],
+  transpilePackages: ['@selly/ui', '@selly/money'],
   // The floating dev badge covers the dashboard's bottom bar and sidebar in screenshots.
   devIndicators: false,
   // Next's gzip buffers the server-sent events it proxies through the rewrites below (vendor stream, checkout,

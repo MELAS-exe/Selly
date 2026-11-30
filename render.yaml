@@ -1,5 +1,4 @@
-# The back end of the free split demo on Render (infra/split/README.md): one free web service with core, the agent
-# and the fake wallets. Render -> New -> Blueprint -> this repository. The values marked sync: false are asked for
+# The back end of the free split demo on Render (infra/split/README.md): one free web service with core and the agent. Render -> New -> Blueprint -> this repository. The values marked sync: false are asked for
 # when the blueprint is created.
 services:
   - type: web
@@ -43,23 +42,24 @@ services:
         generateValue: true
       - key: EVENTS_HMAC_SECRET
         generateValue: true
-      - key: SECRETS_KEK_V1
-        generateValue: true
-      - key: TESTWALLET_SEED
-        generateValue: true
       - key: MEDIA_STORE
         value: s3
       - key: S3_FORCE_PATH_STYLE
         value: "true"
-      - key: INVOICE_PROVIDER
-        value: nwc
-      # The fake wallets' relay runs in the same container, on ws://127.0.0.1.
-      - key: NWC_ALLOW_INSECURE_RELAYS
-        value: "true"
+      # Stripe test keys (https://dashboard.stripe.com/test/apikeys). The webhook endpoint to add in the Stripe
+      # dashboard is <this service>/api/v1/webhooks/stripe; its signing secret goes in STRIPE_WEBHOOK_SECRET.
+      - key: PAYMENT_PROVIDER
+        value: stripe
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PUBLISHABLE_KEY
+        sync: false
       - key: MIGRATE_ON_START
         value: "true"
       - key: SEED_DEMO
-        value: "false"
+        value: "true"
       - key: ALLOW_DEV_SECRETS
         value: "false"
       # Vercel, Render's proxy, then the router of infra/split/start.mts.
@@ -67,5 +67,3 @@ services:
         value: "3"
       - key: LLM_PRIMARY
         value: demo
-      - key: DEMO_LANG
-        value: fr

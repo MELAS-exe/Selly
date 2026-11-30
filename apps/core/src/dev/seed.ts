@@ -2,8 +2,12 @@
 import { core } from '@selly/db';
 import { eq } from '@selly/db/orm';
 import type { Database } from '../context';
+import { hashPassword } from '../modules/auth/password';
 
-export const DEMO_SLUG = 'awa-style';
+export const DEMO_SLUG = 'maple-and-co';
+/** The demo shop's owner. Development only: SEED_DEMO must stay off in production. */
+export const DEMO_EMAIL = 'demo@selly.example';
+export const DEMO_PASSWORD = 'demo-password-123';
 
 export async function seedDemo(db: Database) {
   const [existing] = await db.select().from(core.vendors).where(eq(core.vendors.slug, DEMO_SLUG));
@@ -12,19 +16,20 @@ export async function seedDemo(db: Database) {
   const [vendor] = await db
     .insert(core.vendors)
     .values({
-      displayName: 'Awa Style',
+      displayName: 'Maple & Co',
       slug: DEMO_SLUG,
-      contactWhatsappE164: '+221770000000',
+      contactPhoneE164: '+14155550123',
+      currency: 'USD',
+      locale: 'en-US',
       settings: {
-        pricing_currency: 'XOF',
         delivery: {
           zones: [
-            { id: 'plateau', label: 'Dakar Plateau', fee: { amount: 1000, currency: 'XOF' } },
-            { id: 'pikine', label: 'Pikine', fee: { amount: 2000, currency: 'XOF' } },
+            { id: 'local', label: 'Local delivery', fee: { amount: 500, currency: 'USD' } },
+            { id: 'express', label: 'Express', fee: { amount: 1500, currency: 'USD' } },
           ],
-          pickup: { available: true, address_text: 'Marché HLM, cantine 12' },
+          pickup: { available: true, address_text: '12 Market Street, stall 4' },
         },
-        hours: [{ days: 'lun-sam', open: '09:00', close: '19:00' }],
+        hours: [{ days: 'Mon-Fri', open: '09:00', close: '19:00' }],
         agent: {
           enabled: true,
           tone: 'friendly',
@@ -35,7 +40,7 @@ export async function seedDemo(db: Database) {
           primary_color: '#173B32',
           accent_color: '#8AAE4A',
           banner: {
-            text: 'Livraison gratuite à Dakar Plateau cette semaine.',
+            text: 'Free local delivery this week.',
             href: null,
           },
         },
@@ -43,6 +48,12 @@ export async function seedDemo(db: Database) {
     })
     .returning();
   const vendorId = (vendor as { id: string }).id;
+
+  await db.insert(core.vendorAccounts).values({
+    email: DEMO_EMAIL,
+    passwordHash: await hashPassword(DEMO_PASSWORD),
+    vendorId,
+  });
 
   // A year of Pro, so the shop is open and the agent has a quota (architecture.md section 3.7).
   const now = new Date();
@@ -55,9 +66,9 @@ export async function seedDemo(db: Database) {
   });
 
   const categoryDefs = [
-    { slug: 'robes', name: 'Robes', position: 0 },
-    { slug: 'chaussures', name: 'Chaussures', position: 1 },
-    { slug: 'sacs', name: 'Sacs', position: 2 },
+    { slug: 'dresses', name: 'Dresses', position: 0 },
+    { slug: 'shoes', name: 'Shoes', position: 1 },
+    { slug: 'bags', name: 'Bags', position: 2 },
   ];
   const categoryRows = await db
     .insert(core.categories)
@@ -71,31 +82,31 @@ export async function seedDemo(db: Database) {
 
   const catalog = [
     {
-      title: 'Robe wax noire',
-      slug: 'robe-wax-noire',
-      category: 'robes',
-      price: 15000,
+      title: 'Black wrap dress',
+      slug: 'black-wrap-dress',
+      category: 'dresses',
+      price: 7900,
       sizes: { '38': 4, '40': 6, '42': 3 },
-      color: 'noir',
-      description: 'Robe en tissu wax, coupe droite, doublée.',
+      color: 'black',
+      description: 'Cotton wrap dress, midi length, fully lined.',
     },
     {
-      title: 'Baskets blanches',
-      slug: 'baskets-blanches',
-      category: 'chaussures',
-      price: 20000,
+      title: 'White sneakers',
+      slug: 'white-sneakers',
+      category: 'shoes',
+      price: 9900,
       sizes: { '40': 5, '41': 5, '42': 5, '43': 5, '44': 5 },
       color: null,
-      description: 'Baskets en toile blanche, semelle claire.',
+      description: 'Canvas sneakers with a light sole.',
     },
     {
-      title: 'Sac en cuir',
-      slug: 'sac-en-cuir',
-      category: 'sacs',
-      price: 25000,
+      title: 'Leather tote',
+      slug: 'leather-tote',
+      category: 'bags',
+      price: 12900,
       sizes: {},
-      color: 'marron',
-      description: 'Sac à main en cuir, fait main à Dakar.',
+      color: 'brown',
+      description: 'Handmade leather tote bag.',
     },
   ];
   for (const c of catalog) {
@@ -108,6 +119,7 @@ export async function seedDemo(db: Database) {
         categoryId: categoryIdBySlug.get(c.category) ?? null,
         description: c.description,
         priceAmount: c.price,
+        priceCurrency: 'USD',
       })
       .returning();
     const productId = (p as { id: string }).id;

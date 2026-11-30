@@ -1,10 +1,11 @@
 'use client';
 
 // The sales chart of the ported diagram, drawn from core's series (GET /vendors/dashboard/metrics): the line is the
-// revenue in FCFA, the bars the number of paid orders. Same viewBox and layers as the diagram; the labels are HTML,
+// revenue in the shop's currency (minor units), the bars the number of paid orders. Same viewBox and layers as the diagram; the labels are HTML,
 // so they keep their size when the SVG stretches.
 
-import { fmtDay, fmtInt, fmtMonth, fmtShort } from './format';
+import { currencyExponent } from '@selly/money';
+import { fmtDay, fmtMoney, fmtMonth, fmtShort, t } from './format';
 import type { DashboardMetrics } from './types';
 
 const W = 640;
@@ -44,16 +45,21 @@ function smooth(points: [number, number][]): string {
 
 export function SalesChart({ metrics }: { metrics: DashboardMetrics }) {
   const s = metrics.series;
-  const maxRevenue = niceMax(Math.max(...s.map((p) => p.revenue_xof), 0));
+  const maxRevenue = niceMax(Math.max(...s.map((p) => p.revenue), 0));
   const maxOrders = Math.max(...s.map((p) => p.orders), 1);
-  const empty = s.every((p) => p.revenue_xof === 0 && p.orders === 0);
+  const empty = s.every((p) => p.revenue === 0 && p.orders === 0);
   const step = s.length > 1 ? W / (s.length - 1) : 0;
   const x = (i: number) => (s.length > 1 ? i * step : W / 2);
   const y = (v: number) => BOTTOM - (v / maxRevenue) * (BOTTOM - TOP);
-  const points = s.map((p, i) => [x(i), y(p.revenue_xof)] as [number, number]);
+  const points = s.map((p, i) => [x(i), y(p.revenue)] as [number, number]);
   const line = smooth(points);
   const area = points.length > 1 ? `${line} L${W} ${BOTTOM} L0 ${BOTTOM}Z` : '';
   const barW = Math.max(3, Math.min(14, (W / Math.max(s.length, 1)) * 0.35));
+  const currency = metrics.revenue.currency;
+  const axis = (minor: number) => fmtShort(minor / 10 ** currencyExponent(currency));
+  const money = (minor: number) => fmtMoney({ amount: minor, currency });
+  const orders = (n: number) =>
+    t(`${n} commande${n > 1 ? 's' : ''}`, `${n} order${n > 1 ? 's' : ''}`);
   const label = (date: string) => (metrics.period === 'year' ? fmtMonth(date) : fmtDay(date));
   // At most 7 date labels, spread evenly, the last one always shown.
   const every = Math.max(1, Math.ceil(s.length / 7));
@@ -65,7 +71,10 @@ export function SalesChart({ metrics }: { metrics: DashboardMetrics }) {
   if (empty) {
     return (
       <div className="chart-empty">
-        Pas encore de vente payée sur cette période. Elles apparaîtront ici dès le premier paiement.
+        {t(
+          'Pas encore de vente payée sur cette période. Elles apparaîtront ici dès le premier paiement.',
+          'No paid sale in this period yet. They will show up here after the first payment.',
+        )}
       </div>
     );
   }
@@ -79,7 +88,7 @@ export function SalesChart({ metrics }: { metrics: DashboardMetrics }) {
             className="chart-y"
             style={{ top: `${((y(maxRevenue * f) / H) * 100).toFixed(2)}%` }}
           >
-            {fmtShort(maxRevenue * f)}
+            {axis(maxRevenue * f)}
           </span>
         ))}
         <svg
@@ -87,12 +96,11 @@ export function SalesChart({ metrics }: { metrics: DashboardMetrics }) {
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
           role="img"
-          aria-label={`Ventes payées par ${metrics.period === 'year' ? 'mois' : 'jour'} : ${s
-            .map(
-              (p) =>
-                `${label(p.date)} ${fmtInt(p.revenue_xof)} FCFA, ${p.orders} commande${p.orders > 1 ? 's' : ''}`,
-            )
-            .join(' ; ')}`}
+          aria-label={`${
+            metrics.period === 'year'
+              ? t('Ventes payées par mois', 'Paid sales per month')
+              : t('Ventes payées par jour', 'Paid sales per day')
+          }: ${s.map((p) => `${label(p.date)} ${money(p.revenue)}, ${orders(p.orders)}`).join('; ')}`}
         >
           <defs>
             <linearGradient id="sales-area" x1="0" x2="0" y1="0" y2="1">
@@ -122,7 +130,7 @@ export function SalesChart({ metrics }: { metrics: DashboardMetrics }) {
                   width={barW}
                   height={h}
                 >
-                  <title>{`${label(p.date)} : ${p.orders} commande${p.orders > 1 ? 's' : ''}, ${fmtInt(p.revenue_xof)} FCFA`}</title>
+                  <title>{`${label(p.date)}: ${orders(p.orders)}, ${money(p.revenue)}`}</title>
                 </rect>
               );
             })}

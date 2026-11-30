@@ -12,14 +12,12 @@ export type EventType =
   | 'order.cancelled'
   | 'order.fulfilled'
   | 'draft.requested'
-  | 'wallet.degraded'
-  | 'wallet.restored'
   | 'stock.low'
   | 'entitlements.changed';
 
 /**
  * Write an event to the outbox, in the caller's transaction. The dispatcher delivers it to the agent with a signature,
- * at least once and in order per key (architecture.md section 7.1). Order and wallet events also go to the vendor's
+ * at least once and in order per key (architecture.md section 7.1). Order events also go to the vendor's
  * dashboard, in the same transaction.
  */
 export async function publishEvent(

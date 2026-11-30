@@ -284,7 +284,10 @@ export const confirmBody = z.strictObject({
 });
 type ConfirmInput = z.infer<typeof confirmBody>;
 
-const money = z.object({ amount: z.number().int().positive(), currency: z.enum(['XOF', 'SAT']) });
+const money = z.object({
+  amount: z.number().int().positive(),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
 const variantIn = z.object({
   options: z.record(z.string(), z.string().nullable()).default({}),
   stock: z.number().int().min(0).max(100_000).nullable(),

@@ -1,129 +1,137 @@
-// Vendor identity with a Nostr key (architecture.md ADR-03 and section 5.3.2).
-// A challenge is random, single-use and valid 5 minutes. A session is a random cookie value stored only as a hash,
-// valid 30 days and extended while it is used. A step-up is a fresh signature, valid 10 minutes, required to change
-// the wallet or the keys.
+// Vendor identity with an email and a password (design.md section 4, requirements R2).
+// A session is a random cookie value stored only as a hash, valid 30 days and extended while it is used.
+// A step-up is the password typed again, valid 10 minutes, required for payout onboarding and for ending the
+// sessions of other devices. A reset token is random, stored as a hash, valid one hour and usable once.
 import { randomBytes } from 'node:crypto';
 import { core } from '@selly/db';
-import { and, eq, gt, isNull, lt } from '@selly/db/orm';
-import {
-  CHALLENGE_TTL_SECONDS,
-  eventTemplate,
-  MAX_KEYS_PER_VENDOR,
-  STEP_UP_TTL_SECONDS,
-  verifyAuthEvent,
-} from '@selly/nostr';
+import { and, eq, gt, isNull, lt, ne } from '@selly/db/orm';
 import type { Context, Database } from '../../context';
 import { AppError } from '../../errors';
 import { iso, sha256Hex } from '../../util';
-import { isUuid } from '../catalog/store';
 import { audit } from '../events/outbox';
+import {
+  dummyHash,
+  hashPassword,
+  PRODUCTION_PARAMS,
+  type ScryptParams,
+  TEST_PARAMS,
+  verifyPassword,
+} from './password';
 
-const { nostrChallenges: ch, vendorSessions: vs, vendorKeys: vk, vendors } = core;
+const { vendorSessions: vs, vendorAccounts: accounts, passwordResets: resets, vendors } = core;
 
 export const SESSION_COOKIE = 'selly_session';
 export const SESSION_TTL_MS = 30 * 86_400_000;
+export const STEP_UP_TTL_MS = 10 * 60_000;
+export const RESET_TTL_MS = 60 * 60_000;
+/** One reset email per account per minute, whatever the visitor does. */
+const RESET_COOLDOWN_MS = 60_000;
 /** A session is extended at most once an hour, to keep reads cheap. */
 const TOUCH_EVERY_MS = 3_600_000;
 
-export type Purpose = 'sign_in' | 'step_up' | 'add_key';
 export type Session = typeof vs.$inferSelect;
+export type Account = typeof accounts.$inferSelect;
 
 const hashToken = (token: string) => Buffer.from(sha256Hex(token), 'hex');
 
-/** The URL a challenge's event must name: where it will be sent. */
-export function challengeUrl(appBaseUrl: string, purpose: Purpose): string {
-  return purpose === 'add_key'
-    ? `${appBaseUrl}/api/v1/vendors/me/keys`
-    : `${appBaseUrl}/api/v1/auth/nostr/sessions`;
-}
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
-export async function issueChallenge(ctx: Context, purpose: Purpose, session: Session | null) {
-  if (purpose !== 'sign_in' && !session) throw new AppError('UNAUTHORIZED', 'Sign in first.');
-  const now = ctx.now();
-  const challenge = randomBytes(32).toString('hex');
-  const [row] = await ctx.db
-    .insert(ch)
-    .values({
-      challenge,
-      purpose,
-      sessionId: purpose === 'sign_in' ? null : (session as Session).id,
-      expiresAt: new Date(now.getTime() + CHALLENGE_TTL_SECONDS * 1000),
-    })
-    .returning();
-  const c = row as typeof ch.$inferSelect;
-  return {
-    challenge_id: c.id,
-    challenge,
-    purpose,
-    expires_at: iso(c.expiresAt) as string,
-    event_template: eventTemplate({
-      url: challengeUrl(ctx.config.APP_BASE_URL, purpose),
-      method: 'POST',
-      challenge,
-      now: Math.floor(now.getTime() / 1000),
-    }),
-  };
-}
+const paramsFor = (ctx: Pick<Context, 'config'>): ScryptParams =>
+  ctx.config.NODE_ENV === 'test' ? TEST_PARAMS : PRODUCTION_PARAMS;
 
-/**
- * Checks the signed event against its challenge, then claims the challenge in one conditional update, so a replay
- * (or two requests racing) finds nothing. Returns the signer's public key.
- */
-export async function claimChallenge(
+const invalidCredentials = () =>
+  new AppError('INVALID_CREDENTIALS', 'Incorrect email or password.');
+
+/** PostgreSQL 23505, whether the driver error is bare or wrapped (drizzle puts it in `cause`). */
+const isUniqueViolation = (err: unknown): boolean => {
+  for (let e = err as { code?: string; cause?: unknown } | undefined; e; e = e.cause as typeof e) {
+    if (e.code === '23505') return true;
+  }
+  return false;
+};
+
+// ---------------------------------------------------------------------------------------------- accounts
+
+export async function signUp(
   ctx: Context,
-  input: { challengeId: string; event: unknown; purpose: Purpose; session: Session | null },
-): Promise<string> {
-  const invalid = (reason: string) => {
-    ctx.log.info({ reason, purpose: input.purpose }, 'sign-in challenge refused');
-    return new AppError(
-      'CHALLENGE_INVALID',
-      'The challenge was already used, has expired, or the signature does not match.',
-    );
-  };
-  if (!isUuid(input.challengeId)) throw invalid('unknown_challenge');
-  const now = ctx.now();
-  const [row] = await ctx.db.select().from(ch).where(eq(ch.id, input.challengeId));
-  if (!row || row.usedAt || row.expiresAt <= now) throw invalid('used_or_expired');
-  if (row.purpose !== input.purpose) throw invalid('wrong_purpose');
-  if (row.purpose !== 'sign_in' && row.sessionId !== input.session?.id)
-    throw invalid('other_session');
+  input: { email: string; password: string; deviceLabel?: string | undefined },
+) {
+  const email = normalizeEmail(input.email);
+  const taken = () =>
+    new AppError('EMAIL_TAKEN', 'An account with this email already exists.', {
+      errors: [{ field: 'email', message: 'Already registered' }],
+    });
+  const [existing] = await ctx.db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(eq(accounts.email, email));
+  if (existing) throw taken();
 
-  const check = verifyAuthEvent(input.event, {
-    url: challengeUrl(ctx.config.APP_BASE_URL, row.purpose),
-    method: 'POST',
-    challenge: row.challenge,
-    now: Math.floor(now.getTime() / 1000),
+  const passwordHash = await hashPassword(input.password, paramsFor(ctx));
+  let account: Account;
+  try {
+    const [row] = await ctx.db
+      .insert(accounts)
+      .values({ email, passwordHash, lastLoginAt: ctx.now() })
+      .returning();
+    account = row as Account;
+  } catch (err) {
+    if (isUniqueViolation(err)) throw taken();
+    throw err;
+  }
+  const { session, token } = await createSession(ctx, {
+    accountId: account.id,
+    vendorId: null,
+    deviceLabel: input.deviceLabel,
   });
-  if (!check.ok) throw invalid(check.reason);
-
-  const claimed = await ctx.db
-    .update(ch)
-    .set({ usedAt: now })
-    .where(and(eq(ch.id, row.id), isNull(ch.usedAt), gt(ch.expiresAt, now)))
-    .returning({ id: ch.id });
-  if (claimed.length === 0) throw invalid('used_or_expired');
-  return check.pubkey;
+  return { account, session, token };
 }
 
-/** The vendor a key belongs to, if it is a live key. */
-export async function vendorOfKey(db: Database, pubkey: string): Promise<string | null> {
-  const [k] = await db
-    .select()
-    .from(vk)
-    .where(and(eq(vk.pubkey, pubkey), isNull(vk.revokedAt)));
-  return k?.vendorId ?? null;
+export async function logIn(
+  ctx: Context,
+  input: { email: string; password: string; deviceLabel?: string | undefined },
+) {
+  const email = normalizeEmail(input.email);
+  const [account] = await ctx.db.select().from(accounts).where(eq(accounts.email, email));
+  // An unknown email costs the same time as a wrong password, and gets the same answer.
+  const ok = await verifyPassword(
+    input.password,
+    account?.passwordHash ?? (await dummyHash(paramsFor(ctx))),
+  );
+  if (!account || !ok) {
+    ctx.log.info({ known: !!account }, 'sign-in refused');
+    throw invalidCredentials();
+  }
+  const now = ctx.now();
+  await ctx.db.update(accounts).set({ lastLoginAt: now }).where(eq(accounts.id, account.id));
+  const { session, token } = await createSession(ctx, {
+    accountId: account.id,
+    vendorId: account.vendorId,
+    deviceLabel: input.deviceLabel,
+  });
+  return { account, session, token };
 }
+
+export async function accountOf(db: Database, accountId: string): Promise<Account> {
+  const [a] = await db.select().from(accounts).where(eq(accounts.id, accountId));
+  if (!a) throw new AppError('UNAUTHORIZED', 'Sign in to continue.');
+  return a;
+}
+
+export const accountView = (a: Pick<Account, 'id' | 'email'>) => ({ id: a.id, email: a.email });
+
+// ---------------------------------------------------------------------------------------------- sessions
 
 export async function createSession(
-  ctx: Context,
-  input: { pubkey: string; vendorId: string | null; deviceLabel?: string | undefined },
+  ctx: Pick<Context, 'db' | 'now'>,
+  input: { accountId: string; vendorId: string | null; deviceLabel?: string | undefined },
 ) {
   const token = randomBytes(32).toString('base64url');
   const now = ctx.now();
   const [row] = await ctx.db
     .insert(vs)
     .values({
-      pubkey: input.pubkey,
+      accountId: input.accountId,
       vendorId: input.vendorId,
       tokenHash: hashToken(token),
       deviceLabel: input.deviceLabel ?? null,
@@ -131,9 +139,6 @@ export async function createSession(
       expiresAt: new Date(now.getTime() + SESSION_TTL_MS),
     })
     .returning();
-  if (input.vendorId) {
-    await ctx.db.update(vk).set({ lastUsedAt: now }).where(eq(vk.pubkey, input.pubkey));
-  }
   return { session: row as Session, token };
 }
 
@@ -159,7 +164,7 @@ export async function resolveSession(
 }
 
 export function stepUpExpiresAt(s: Session): Date | null {
-  return s.stepUpAt ? new Date(s.stepUpAt.getTime() + STEP_UP_TTL_SECONDS * 1000) : null;
+  return s.stepUpAt ? new Date(s.stepUpAt.getTime() + STEP_UP_TTL_MS) : null;
 }
 
 export function requireStepUp(ctx: Pick<Context, 'now'>, s: Session) {
@@ -167,24 +172,17 @@ export function requireStepUp(ctx: Pick<Context, 'now'>, s: Session) {
   if (!until || until <= ctx.now()) {
     throw new AppError(
       'STEP_UP_REQUIRED',
-      "Confirmez d'abord avec votre clé Nostr : cette action demande une signature de moins de 10 minutes.",
+      'Confirm your password first: this action needs a password check made in the last 10 minutes.',
     );
   }
 }
 
-/** A step-up must be signed by a key of this session's vendor (or by the session's own key before a shop exists). */
-export async function stepUp(
-  ctx: Context,
-  session: Session,
-  input: { challengeId: string; event: unknown },
-) {
-  const pubkey = await claimChallenge(ctx, { ...input, purpose: 'step_up', session });
-  const allowed = session.vendorId
-    ? (await vendorOfKey(ctx.db, pubkey)) === session.vendorId
-    : pubkey === session.pubkey;
-  if (!allowed) {
-    ctx.log.info({ sessionId: session.id }, 'step-up signed by a key of another vendor');
-    throw new AppError('CHALLENGE_INVALID', 'This key does not belong to your shop.');
+/** Re-entering the password opens a 10-minute window on this session. */
+export async function stepUp(ctx: Context, session: Session, password: string) {
+  const account = await accountOf(ctx.db, session.accountId);
+  if (!(await verifyPassword(password, account.passwordHash))) {
+    ctx.log.info({ sessionId: session.id }, 'step-up refused');
+    throw new AppError('INVALID_CREDENTIALS', 'Incorrect password.');
   }
   const now = ctx.now();
   const [row] = await ctx.db
@@ -198,7 +196,6 @@ export async function stepUp(
 export function sessionInfo(s: Session) {
   return {
     id: s.id,
-    pubkey: s.pubkey,
     created_at: iso(s.createdAt) as string,
     expires_at: iso(s.expiresAt) as string,
     step_up_expires_at: iso(stepUpExpiresAt(s)),
@@ -218,9 +215,22 @@ export async function revokeSession(db: Database, id: string, now: Date) {
     .where(and(eq(vs.id, id), isNull(vs.revokedAt)));
 }
 
-/** Sessions of the same owner: the vendor, or the key before a shop exists. */
-export const ownerScope = (s: Session) =>
-  s.vendorId ? eq(vs.vendorId, s.vendorId) : and(eq(vs.pubkey, s.pubkey), isNull(vs.vendorId));
+/** Every session of the account, optionally keeping one. */
+async function revokeAccountSessions(db: Database, accountId: string, now: Date, except?: string) {
+  await db
+    .update(vs)
+    .set({ revokedAt: now })
+    .where(
+      and(
+        eq(vs.accountId, accountId),
+        isNull(vs.revokedAt),
+        ...(except ? [ne(vs.id, except)] : []),
+      ),
+    );
+}
+
+/** Sessions of the same owner: the account. */
+export const ownerScope = (s: Session) => eq(vs.accountId, s.accountId);
 
 export async function listSessions(ctx: Context, s: Session) {
   const now = ctx.now();
@@ -239,127 +249,110 @@ export async function listSessions(ctx: Context, s: Session) {
     }));
 }
 
-// ---------------------------------------------------------------------------------------------- vendor keys
-
-export const keyView = (k: typeof vk.$inferSelect) => ({
-  pubkey: k.pubkey,
-  label: k.label,
-  created_at: iso(k.createdAt) as string,
-  last_used_at: iso(k.lastUsedAt),
-});
-
-export async function listKeys(db: Database, vendorId: string) {
-  const rows = await db
-    .select()
-    .from(vk)
-    .where(and(eq(vk.vendorId, vendorId), isNull(vk.revokedAt)));
-  return rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map(keyView);
-}
+// ---------------------------------------------------------------------------------------------- passwords
 
 /**
- * Adds a key: needs a step-up, and a challenge of purpose add_key signed by the new key, so nobody can attach a
- * key they do not hold. At most three live keys.
+ * Emails a reset link when the address has an account. The caller answers 202 either way, so the response says
+ * nothing about which emails are registered. The email is sent in the background: its delay must not tell either.
  */
-export async function addKey(
-  ctx: Context,
-  s: Session,
-  input: { challengeId: string; event: unknown; label?: string | undefined },
-) {
-  const vendorId = s.vendorId as string;
-  requireStepUp(ctx, s);
-  const pubkey = await claimChallenge(ctx, {
-    challengeId: input.challengeId,
-    event: input.event,
-    purpose: 'add_key',
-    session: s,
-  });
+export async function requestPasswordReset(ctx: Context, rawEmail: string): Promise<void> {
+  const email = normalizeEmail(rawEmail);
+  const [account] = await ctx.db.select().from(accounts).where(eq(accounts.email, email));
+  if (!account) return;
   const now = ctx.now();
-  const row = await ctx.db.transaction(async (tx) => {
-    const [existing] = await tx.select().from(vk).where(eq(vk.pubkey, pubkey));
-    if (existing && (existing.vendorId !== vendorId || !existing.revokedAt)) {
-      throw new AppError(
-        'VALIDATION_FAILED',
-        existing.vendorId === vendorId
-          ? 'This key is already one of your keys.'
-          : 'This key belongs to another shop.',
-        {
-          errors: [{ field: 'event.pubkey', message: 'Already registered' }],
-        },
-      );
-    }
-    const live = await tx
-      .select({ pubkey: vk.pubkey })
-      .from(vk)
-      .where(and(eq(vk.vendorId, vendorId), isNull(vk.revokedAt)))
-      .for('update');
-    if (live.length >= MAX_KEYS_PER_VENDOR) {
-      throw new AppError(
-        'VALIDATION_FAILED',
-        `A shop can have at most ${MAX_KEYS_PER_VENDOR} keys.`,
-        {
-          errors: [{ limit: 'keys', max: MAX_KEYS_PER_VENDOR }],
-        },
-      );
-    }
-    const [k] = existing
-      ? await tx
-          .update(vk)
-          .set({
-            revokedAt: null,
-            label: input.label ?? existing.label,
-            createdAt: now,
-            lastUsedAt: null,
-          })
-          .where(eq(vk.pubkey, pubkey))
-          .returning()
-      : await tx
-          .insert(vk)
-          .values({ pubkey, vendorId, label: input.label ?? null, createdAt: now })
-          .returning();
-    await audit(tx, {
-      actor: `vendor:${vendorId}`,
-      action: 'key.added',
-      target: vendorId,
-      details: { pubkey },
+  const [recent] = await ctx.db
+    .select({ id: resets.id })
+    .from(resets)
+    .where(
+      and(
+        eq(resets.accountId, account.id),
+        gt(resets.createdAt, new Date(now.getTime() - RESET_COOLDOWN_MS)),
+      ),
+    );
+  if (recent) return;
+
+  const token = randomBytes(32).toString('base64url');
+  await ctx.db.transaction(async (tx) => {
+    // Only the newest link works.
+    await tx
+      .update(resets)
+      .set({ usedAt: now })
+      .where(and(eq(resets.accountId, account.id), isNull(resets.usedAt)));
+    await tx.insert(resets).values({
+      accountId: account.id,
+      tokenHash: hashToken(token),
+      expiresAt: new Date(now.getTime() + RESET_TTL_MS),
+      createdAt: now,
     });
-    return k as typeof vk.$inferSelect;
+    await audit(tx, { actor: `account:${account.id}`, action: 'password.reset_requested' });
   });
-  return keyView(row);
+
+  const link = `${ctx.config.APP_BASE_URL}/reset-password?token=${token}`;
+  if (!ctx.email) {
+    ctx.log.warn(
+      { accountId: account.id },
+      'password reset requested but no email provider is set',
+    );
+    return;
+  }
+  void ctx.email
+    .send({
+      to: account.email,
+      subject: 'Reset your Selly password',
+      text: `Someone asked to reset the password of your Selly account.\n\nChoose a new password: ${link}\n\nThe link works once and expires in 1 hour. If this was not you, ignore this email: your password stays as it is.`,
+      html: `<div style="font-family:Arial,sans-serif;color:#173b32;max-width:520px"><p>Someone asked to reset the password of your Selly account.</p><p><a href="${link}" style="display:inline-block;background:#173b32;color:#f6f4f0;padding:12px 18px;text-decoration:none">Choose a new password</a></p><p style="font-size:13px;color:#5c6f68">The link works once and expires in 1 hour. If this was not you, ignore this email: your password stays as it is.</p></div>`,
+    })
+    .catch((err) => ctx.log.warn({ err: String(err) }, 'password reset email not sent'));
 }
 
-/** Removes a key (step-up). The last key cannot go. Sessions opened with it end. */
-export async function removeKey(ctx: Context, s: Session, pubkey: string) {
-  const vendorId = s.vendorId as string;
-  requireStepUp(ctx, s);
+/** Sets a new password with a reset token, once, and signs the account out everywhere. */
+export async function resetPassword(ctx: Context, token: string, password: string) {
+  const now = ctx.now();
+  const invalid = () =>
+    new AppError('RESET_TOKEN_INVALID', 'This reset link was already used or has expired.');
+  if (token.length > 128) throw invalid();
+  const passwordHash = await hashPassword(password, paramsFor(ctx));
+  await ctx.db.transaction(async (tx) => {
+    // One conditional update claims the token: a replay, or two requests racing, find nothing.
+    const [claimed] = await tx
+      .update(resets)
+      .set({ usedAt: now })
+      .where(
+        and(
+          eq(resets.tokenHash, hashToken(token)),
+          isNull(resets.usedAt),
+          gt(resets.expiresAt, now),
+        ),
+      )
+      .returning();
+    if (!claimed) throw invalid();
+    await tx.update(accounts).set({ passwordHash }).where(eq(accounts.id, claimed.accountId));
+    await revokeAccountSessions(tx, claimed.accountId, now);
+    await audit(tx, { actor: `account:${claimed.accountId}`, action: 'password.reset' });
+  });
+}
+
+/** The current password is the proof; no step-up needed. The other devices are signed out. */
+export async function changePassword(
+  ctx: Context,
+  session: Session,
+  input: { currentPassword: string; newPassword: string },
+) {
+  const account = await accountOf(ctx.db, session.accountId);
+  if (!(await verifyPassword(input.currentPassword, account.passwordHash))) {
+    ctx.log.info({ sessionId: session.id }, 'password change refused');
+    throw new AppError('INVALID_CREDENTIALS', 'Incorrect current password.');
+  }
+  const passwordHash = await hashPassword(input.newPassword, paramsFor(ctx));
   const now = ctx.now();
   await ctx.db.transaction(async (tx) => {
-    const live = await tx
-      .select()
-      .from(vk)
-      .where(and(eq(vk.vendorId, vendorId), isNull(vk.revokedAt)))
-      .for('update');
-    if (!live.some((k) => k.pubkey === pubkey)) throw new AppError('NOT_FOUND', 'No such key.');
-    if (live.length <= 1) {
-      throw new AppError(
-        'VALIDATION_FAILED',
-        'The last key cannot be removed. Add another key first.',
-      );
-    }
-    await tx.update(vk).set({ revokedAt: now }).where(eq(vk.pubkey, pubkey));
-    await tx
-      .update(vs)
-      .set({ revokedAt: now })
-      .where(and(eq(vs.vendorId, vendorId), eq(vs.pubkey, pubkey), isNull(vs.revokedAt)));
-    await audit(tx, {
-      actor: `vendor:${vendorId}`,
-      action: 'key.removed',
-      target: vendorId,
-      details: { pubkey },
-    });
+    await tx.update(accounts).set({ passwordHash }).where(eq(accounts.id, account.id));
+    await revokeAccountSessions(tx, account.id, now, session.id);
+    await audit(tx, { actor: `account:${account.id}`, action: 'password.changed' });
   });
 }
 
-/** Challenges are useless a day after they expire. */
-export async function purgeOldChallenges(db: Database, now: Date) {
-  await db.delete(ch).where(lt(ch.expiresAt, new Date(now.getTime() - 86_400_000)));
+/** Reset links are useless a day after they expire. */
+export async function purgeOldPasswordResets(db: Database, now: Date) {
+  await db.delete(resets).where(lt(resets.expiresAt, new Date(now.getTime() - 86_400_000)));
 }

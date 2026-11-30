@@ -66,8 +66,8 @@
 .tnum,
 .selly-shell .money,
 .selly-shell .stat-value,
-.selly-shell .wallet-amount,
-.selly-shell .wallet-balance,
+.selly-shell .payout-amount,
+.selly-shell .payout-balance,
 .selly-shell .chart-total b,
 .selly-shell .plan-price strong {
   /* Cormorant draws old-style figures by default: amounts read better lining and aligned. */
@@ -730,7 +730,7 @@
   color: var(--ink-55);
 }
 
-/* ------------------------------------------------------- sales chart and wallet (the ported diagram) */
+/* ------------------------------------------------------- sales chart and payouts (the ported diagram) */
 
 .content-grid {
   display: grid;
@@ -777,7 +777,7 @@
   height: 2px;
   background: var(--leaf);
 }
-.legend-dot.sats {
+.legend-dot.orders {
   width: 8px;
   height: 8px;
   background: var(--ink);
@@ -865,20 +865,20 @@
   border: 1px dashed var(--line);
 }
 
-.wallet-panel {
+.payout-panel {
   display: flex;
   flex-direction: column;
   color: var(--on-dark);
   background: var(--ink);
   border-color: var(--ink);
 }
-.wallet-panel .panel-head {
+.payout-panel .panel-head {
   border-bottom-color: var(--on-dark-line);
 }
-.wallet-panel .panel-title {
+.payout-panel .panel-title {
   color: var(--on-dark);
 }
-.wallet-panel .panel-sub {
+.payout-panel .panel-sub {
   color: var(--on-dark-60);
 }
 .row-action {
@@ -895,17 +895,17 @@
   border-color: var(--lime);
   color: var(--lime);
 }
-.wallet-inner {
+.payout-inner {
   flex: 1;
   padding: 22px;
 }
-.wallet-label {
+.payout-label {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.3em;
   color: var(--on-dark-60);
 }
-.wallet-balance {
+.payout-balance {
   margin: 12px 0 4px;
   font-family: var(--serif);
   font-size: 52px;
@@ -913,18 +913,18 @@
   line-height: 1;
   color: var(--lime);
 }
-.wallet-balance small {
+.payout-balance small {
   font-family: var(--sans);
   font-size: 13px;
   letter-spacing: 0.12em;
   color: var(--on-dark-60);
   margin-left: 8px;
 }
-.wallet-xof {
+.payout-sub {
   font-size: 12px;
   color: var(--on-dark-60);
 }
-.wallet-status {
+.payout-status {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -941,11 +941,11 @@
   border-radius: 50%;
   background: var(--lime);
 }
-.wallet-status.degraded .status-dot,
-.wallet-status.off .status-dot {
+.payout-status.degraded .status-dot,
+.payout-status.off .status-dot {
   background: #e08a6b;
 }
-.wallet-detail {
+.payout-detail {
   display: flex;
   justify-content: space-between;
   gap: 12px;
@@ -953,13 +953,13 @@
   font-size: 12px;
   border-top: 1px solid var(--on-dark-line);
 }
-.wallet-detail span {
+.payout-detail span {
   color: var(--on-dark-60);
 }
-.wallet-detail b {
+.payout-detail b {
   font-weight: 500;
 }
-.wallet-note {
+.payout-note {
   padding: 14px 22px 18px;
   font-size: 11px;
   line-height: 1.6;
@@ -967,12 +967,12 @@
   border-top: 1px solid var(--on-dark-line);
 }
 
-/* The overview's smaller wallet box (draft) */
-.wallet-box {
+/* The overview's smaller payout box (draft) */
+.payout-box {
   padding: 20px 22px 22px;
   background: var(--leaf-wash);
 }
-.wallet-tag {
+.payout-tag {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -982,18 +982,18 @@
   letter-spacing: 0.3em;
   color: var(--leaf-text);
 }
-.wallet-amount {
+.payout-amount {
   margin: 14px 0 4px;
   font-family: var(--serif);
   font-size: 40px;
   font-weight: 300;
   line-height: 1;
 }
-.wallet-sats {
+.payout-alt {
   font-size: 12px;
   color: var(--ink-55);
 }
-.wallet-footer {
+.payout-footer {
   display: flex;
   justify-content: space-between;
   gap: 12px;
@@ -1444,14 +1444,14 @@ select.form-control {
   margin-top: 14px;
 }
 
-/* -------------------------------------------------------------------------- wallet and subscription */
+/* -------------------------------------------------------------------------- payout and subscription */
 
-.wallet-page-grid {
+.page-grid {
   display: grid;
   grid-template-columns: 1.15fr 0.85fr;
   gap: 24px;
 }
-.wallet-hero {
+.payout-hero {
   position: relative;
   min-height: 240px;
   padding: 26px;
@@ -1460,24 +1460,24 @@ select.form-control {
   border-color: var(--ink);
   overflow: hidden;
 }
-.wallet-hero .wallet-tag {
+.payout-hero .payout-tag {
   color: var(--lime);
 }
-.wallet-hero .wallet-amount {
+.payout-hero .payout-amount {
   font-size: 60px;
   color: var(--lime);
 }
-.wallet-hero .wallet-sats {
+.payout-hero .payout-alt {
   color: var(--on-dark-60);
 }
-.wallet-hero .button {
+.payout-hero .button {
   margin-top: 24px;
 }
-.wallet-hero .button:not(.olive) {
+.payout-hero .button:not(.olive) {
   color: var(--on-dark);
   border-color: var(--on-dark-line);
 }
-.wallet-hero .stamp {
+.payout-hero .stamp {
   position: absolute;
   right: -30px;
   bottom: -40px;
@@ -1914,8 +1914,8 @@ select.form-control {
   .content-grid,
   .overview-grid,
   .lower-grid,
-  /* Settings, wallet and subscription: two columns left 190 px panels next to the sidebar on a tablet. */
-  .wallet-page-grid {
+  /* Settings, payout and subscription: two columns left 190 px panels next to the sidebar on a tablet. */
+  .page-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -2060,7 +2060,7 @@ select.form-control {
     grid-area: 2 / 2;
   }
   .chart-wrap,
-  .wallet-inner {
+  .payout-inner {
     padding: 14px 16px 16px;
   }
   .chart {
@@ -2069,7 +2069,7 @@ select.form-control {
   .chart-empty {
     height: 180px;
   }
-  .wallet-balance {
+  .payout-balance {
     font-size: 44px;
   }
   .toolbar {
@@ -2121,10 +2121,10 @@ select.form-control {
   .draft-actions .button {
     width: 100%;
   }
-  .wallet-page-grid {
+  .page-grid {
     grid-template-columns: 1fr;
   }
-  .wallet-hero .wallet-amount {
+  .payout-hero .payout-amount {
     font-size: 48px;
   }
   .invoice-box {

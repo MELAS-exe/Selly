@@ -9,8 +9,9 @@ import {
   createVendorSession,
   idemKey,
   orderPayload,
-  reconcileOnce,
+  payOrder,
   SERVICE_TOKEN,
+  startCheckout,
   type TestApp,
 } from './testing';
 
@@ -56,19 +57,18 @@ async function shopWithSession(slug: string, opts: Parameters<typeof createShop>
   return { ...s, cookie };
 }
 
-const placeOrder = async (slug: string, variantId: string, phone = '+221771234567') => {
+const placeOrder = async (slug: string, variantId: string, phone = '+14155550101') => {
   const res = await t.app.inject({
     method: 'POST',
     url: '/api/v1/orders',
     payload: orderPayload(slug, variantId, {
-      customer: { display_name: 'Fatou', phone_e164: phone },
+      customer: { display_name: 'Maya', phone_e164: phone },
     }),
     headers: { 'idempotency-key': idemKey() },
   });
   expect(res.statusCode, res.body).toBe(201);
   return res.json() as {
     order: { id: string; number: string; public_token: string };
-    invoice: { payment_hash: string };
   };
 };
 
@@ -82,7 +82,7 @@ const variant = (id: string) =>
 describe('testing entry point', () => {
   it('opens a vendor session that core introspection accepts', async () => {
     const s = await createShop(t.db, 'dash-session');
-    const { cookie, pubkey } = await createVendorSession(t, s.vendorId);
+    const { cookie, accountId, email } = await createVendorSession(t, s.vendorId);
     const r = await t.app.inject({
       method: 'POST',
       url: '/internal/v1/sessions/introspect',
@@ -92,7 +92,8 @@ describe('testing entry point', () => {
     expect(r.json()).toEqual({
       valid: true,
       vendor_id: s.vendorId,
-      pubkey,
+      account_id: accountId,
+      email,
       step_up_expires_at: null,
     });
   });
@@ -106,9 +107,9 @@ describe('catalog in the dashboard', () => {
       headers: { 'idempotency-key': key },
     });
   const product = {
-    title: 'Robe wax noire',
-    description: 'Deuxième modèle',
-    price: { amount: 18000, currency: 'XOF' },
+    title: 'Black wrap dress',
+    description: 'Second model',
+    price: { amount: 8900, currency: 'USD' },
     variants: [
       { options: { size: '40' }, on_hand: 2 },
       { options: { size: '42' }, on_hand: 0 },
@@ -121,13 +122,13 @@ describe('catalog in the dashboard', () => {
     const r = await create(shop.cookie, product, key);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body).toMatchObject({
-      title: 'Robe wax noire',
+      title: 'Black wrap dress',
       status: 'active',
-      price: { amount: 18000 },
+      price: { amount: 8900, currency: 'USD' },
       variants: [{ on_hand: 2 }, { on_hand: 0 }],
     });
     const [row] = await t.db.select().from(core.products).where(eq(core.products.id, r.body.id));
-    expect(row?.slug).toBe('robe-wax-noire-2'); // the shop already has robe-wax-noire
+    expect(row?.slug).toBe('black-wrap-dress-2'); // the shop already has black-wrap-dress
     const moves = await t.db
       .select()
       .from(core.inventoryMovements)
@@ -143,7 +144,8 @@ describe('catalog in the dashboard', () => {
     expect((await create(shop.cookie, product, key)).body.id).toBe(r.body.id);
     // The public storefront shows it.
     expect(
-      (await t.app.inject({ url: '/api/v1/stores/dash-cat/products/robe-wax-noire-2' })).statusCode,
+      (await t.app.inject({ url: '/api/v1/stores/dash-cat/products/black-wrap-dress-2' }))
+        .statusCode,
     ).toBe(200);
   });
 
@@ -153,7 +155,7 @@ describe('catalog in the dashboard', () => {
       (await create(shop.cookie, { ...product, image_keys: ['vendors/x/a.jpg'] })).status,
     ).toBe(422);
     expect(
-      (await create(shop.cookie, { ...product, price: { amount: 5000, currency: 'SAT' } })).status,
+      (await create(shop.cookie, { ...product, price: { amount: 5000, currency: 'EUR' } })).status,
     ).toBe(422);
     expect(
       (
@@ -181,8 +183,8 @@ describe('catalog in the dashboard', () => {
     await t.db.insert(core.products).values(
       Array.from({ length: 29 }, (_, i) => ({
         vendorId: shop.vendorId,
-        title: `Article ${i}`,
-        slug: `article-${i}`,
+        title: `Item ${i}`,
+        slug: `item-${i}`,
         priceAmount: 1000,
       })),
     );
@@ -202,22 +204,22 @@ describe('catalog in the dashboard', () => {
 
   it('lists products by page, filters, edits and changes stock', async () => {
     const shop = await shopWithSession('dash-list');
-    await create(shop.cookie, { ...product, title: 'Sac en cuir' });
+    await create(shop.cookie, { ...product, title: 'Leather tote' });
     const page1 = await call('GET', '/api/v1/inventory', '/api/v1/inventory?limit=1', {
       cookie: shop.cookie,
     });
     expect(page1.body.data).toHaveLength(1);
-    expect(page1.body.data[0].title).toBe('Sac en cuir');
+    expect(page1.body.data[0].title).toBe('Leather tote');
     const page2 = await call(
       'GET',
       '/api/v1/inventory',
       `/api/v1/inventory?limit=1&cursor=${page1.body.next_cursor}`,
       { cookie: shop.cookie },
     );
-    expect(page2.body.data[0].title).toBe('Robe wax noire');
+    expect(page2.body.data[0].title).toBe('Black wrap dress');
     expect(page2.body.next_cursor).toBeNull();
     expect(
-      (await call('GET', '/api/v1/inventory', '/api/v1/inventory?q=cuir', { cookie: shop.cookie }))
+      (await call('GET', '/api/v1/inventory', '/api/v1/inventory?q=tote', { cookie: shop.cookie }))
         .body.data,
     ).toHaveLength(1);
     expect(
@@ -279,9 +281,9 @@ describe('catalog in the dashboard', () => {
 describe('orders in the dashboard', () => {
   it('lists, shows, fulfils and cancels orders, within the shop', async () => {
     const shop = await shopWithSession('dash-orders', { stock: 10 });
-    const a = await placeOrder('dash-orders', shop.variantId, '+221770000001');
-    const b = await placeOrder('dash-orders', shop.variantId, '+221770000002');
-    const c = await placeOrder('dash-orders', shop.variantId, '+221770000003');
+    const a = await placeOrder('dash-orders', shop.variantId, '+14155550001');
+    const b = await placeOrder('dash-orders', shop.variantId, '+14155550002');
+    const c = await placeOrder('dash-orders', shop.variantId, '+14155550003');
 
     const list = await call('GET', '/api/v1/orders', '/api/v1/orders?limit=2', {
       cookie: shop.cookie,
@@ -302,60 +304,66 @@ describe('orders in the dashboard', () => {
       cookie: shop.cookie,
     });
     expect(detail.body).toMatchObject({
-      customer: { display_name: 'Fatou', phone_e164: '+221770000001' },
-      delivery: { method: 'delivery', zone_id: 'plateau', address_text: 'Rue 10' },
-      total: { amount: 16000 },
+      customer: { display_name: 'Maya', phone_e164: '+14155550001', email: null },
+      delivery: { method: 'delivery', zone_id: 'local', address_text: '5 Oak Street' },
+      total: { amount: 8400, currency: 'USD' },
     });
 
-    // Cancel an unpaid order: its stock comes back and its invoice is cancelled.
+    // Cancel an unpaid order: its stock comes back and its Checkout Session is ended.
+    const bSession = await startCheckout(t, b.order.public_token);
     expect((await variant(shop.variantId))?.reserved).toBe(3);
     const cancel = await call(
       'POST',
       '/api/v1/orders/{id}/cancel',
       `/api/v1/orders/${b.order.id}/cancel`,
-      { body: { reason: 'Le client a annulé' }, cookie: shop.cookie },
+      { body: { reason: 'Customer changed their mind' }, cookie: shop.cookie },
     );
-    expect(cancel.body).toMatchObject({ status: 'cancelled', cancel_reason: 'Le client a annulé' });
+    expect(cancel.body).toMatchObject({
+      status: 'cancelled',
+      cancel_reason: 'Customer changed their mind',
+    });
     expect((await variant(shop.variantId))?.reserved).toBe(2);
-    const [inv] = await t.db
+    const [pay] = await t.db
       .select()
-      .from(core.invoices)
-      .where(eq(core.invoices.orderId, b.order.id));
-    expect(inv?.status).toBe('cancelled');
+      .from(core.payments)
+      .where(eq(core.payments.orderId, b.order.id));
+    expect(pay?.status).toBe('cancelled');
+    expect(
+      (await (t.fake as NonNullable<typeof t.fake>).lookupCheckout(bSession.providerSessionId))
+        .status,
+    ).toBe('expired');
     expect(
       (
         await call('POST', '/api/v1/orders/{id}/cancel', `/api/v1/orders/${b.order.id}/cancel`, {
-          body: { reason: 'Encore' },
+          body: { reason: 'Again' },
           cookie: shop.cookie,
         })
       ).body.cancel_reason,
-    ).toBe('Le client a annulé');
+    ).toBe('Customer changed their mind');
 
     // Pay a, fulfil it; then it cannot be cancelled.
-    t.provider.pay(a.invoice.payment_hash);
-    await reconcileOnce(t.ctx);
+    await payOrder(t, a.order.public_token);
     const done = await call(
       'PATCH',
       '/api/v1/orders/{id}/fulfill',
       `/api/v1/orders/${a.order.id}/fulfill`,
-      { body: { note: 'Livré' }, cookie: shop.cookie },
+      { body: { note: 'Delivered' }, cookie: shop.cookie },
     );
     expect(done.body).toMatchObject({ status: 'fulfilled' });
     expect(
       (
         await call('POST', '/api/v1/orders/{id}/cancel', `/api/v1/orders/${a.order.id}/cancel`, {
-          body: { reason: 'Trop tard' },
+          body: { reason: 'Too late' },
           cookie: shop.cookie,
         })
       ).status,
     ).toBe(422);
 
     // Pay c, cancel it: stock is not touched (the vendor refunds and adjusts by hand).
-    t.provider.pay(c.invoice.payment_hash);
-    await reconcileOnce(t.ctx);
+    await payOrder(t, c.order.public_token);
     const before = await variant(shop.variantId);
     await call('POST', '/api/v1/orders/{id}/cancel', `/api/v1/orders/${c.order.id}/cancel`, {
-      body: { reason: 'Rupture' },
+      body: { reason: 'Out of stock' },
       cookie: shop.cookie,
     });
     expect(await variant(shop.variantId)).toEqual(before);
@@ -385,8 +393,8 @@ describe('orders in the dashboard', () => {
     );
     expect(m.body).toMatchObject({
       orders: { created: 3, paid: 2, fulfilled: 1, pending: 0 },
-      revenue: { xof: 16000 },
-      revenue_previous: { xof: 0, sat: 0 },
+      revenue: { amount: 8400, currency: 'USD' },
+      revenue_previous: { amount: 0, currency: 'USD' },
     });
 
     // The sales chart: one point a day for 7 days (today last), one a month for the year. Like the revenue,
@@ -397,14 +405,14 @@ describe('orders in the dashboard', () => {
       '/api/v1/vendors/dashboard/metrics?period=7d',
       { cookie: shop.cookie },
     );
-    const days = week.body.series as { date: string; orders: number; revenue_xof: number }[];
+    const days = week.body.series as { date: string; orders: number; revenue: number }[];
     expect(days).toHaveLength(7);
     expect(days.at(-1)).toEqual({
       date: t.ctx.now().toISOString().slice(0, 10),
       orders: 1,
-      revenue_xof: 16000,
+      revenue: 8400,
     });
-    expect(days.slice(0, -1).every((d) => d.orders === 0 && d.revenue_xof === 0)).toBe(true);
+    expect(days.slice(0, -1).every((d) => d.orders === 0 && d.revenue === 0)).toBe(true);
     const year = await call(
       'GET',
       '/api/v1/vendors/dashboard/metrics',
@@ -515,20 +523,19 @@ describe('live stream', () => {
   it('streams order events, handoffs (once per 5 minutes) and resumes from Last-Event-ID', async () => {
     const shop = await shopWithSession('dash-stream');
     // An older notification is not replayed to a new stream.
-    await notify(shop.vendorId, { type: 'conversation.new', title: 'Ancien' });
+    await notify(shop.vendorId, { type: 'conversation.new', title: 'Old news' });
     const s = open(shop.cookie);
     await s.ready;
 
     const o = await placeOrder('dash-stream', shop.variantId);
-    t.provider.pay(o.invoice.payment_hash);
-    await reconcileOnce(t.ctx);
+    await payOrder(t, o.order.public_token);
     const conv = '0193a8f4-6f7a-7b8c-9d0e-1f2a3b4c5d99';
     expect(
       (
         await notify(shop.vendorId, {
           type: 'conversation.handoff',
           conversation_id: conv,
-          title: 'Fatou veut vous parler',
+          title: 'Maya wants to talk to you',
           url: `/app/chats/${conv}`,
         })
       ).statusCode,
@@ -536,7 +543,7 @@ describe('live stream', () => {
     await notify(shop.vendorId, {
       type: 'conversation.handoff',
       conversation_id: conv,
-      title: 'Encore',
+      title: 'Again',
     });
 
     await expect
@@ -544,11 +551,10 @@ describe('live stream', () => {
       .toEqual(['order.created', 'order.paid', 'conversation.handoff']);
     expect(s.events()[1]?.data).toMatchObject({
       number: o.order.number,
-      total: { amount: 16000, currency: 'XOF' },
-      total_sat: 27103,
+      total: { amount: 8400, currency: 'USD' },
     });
     expect(s.events()[2]?.data).toMatchObject({
-      title: 'Fatou veut vous parler',
+      title: 'Maya wants to talk to you',
       conversation_id: conv,
       url: `/app/chats/${conv}`,
     });

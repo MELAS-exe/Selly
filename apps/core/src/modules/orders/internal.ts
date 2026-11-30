@@ -22,7 +22,7 @@ export const statusView = (o: Order) => ({
   status: o.status,
   paid_at: iso(o.paidAt),
   fulfilled_at: iso(o.fulfilledAt),
-  total: money(o.totalXof, o.pricingCurrency),
+  total: money(o.totalAmount, o.currency),
 });
 
 /** An order by id or by its short number ("A7K2", case-insensitive), within this vendor. */
@@ -45,7 +45,7 @@ export type Period = 'today' | '7d' | '30d';
 /** The dashboard also shows the calendar year, month by month. */
 export type DashboardPeriod = Period | 'year';
 
-/** Start of the period in UTC (Senegal is UTC all year, architecture.md F10). */
+/** Start of the period in UTC. */
 export function periodStart(period: DashboardPeriod, now: Date): Date {
   if (period === 'year') return new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -73,7 +73,7 @@ export async function listOrders(
     data: rows.map(({ o, name }) => ({
       number: o.number,
       status: o.status,
-      total: money(o.totalXof, o.pricingCurrency),
+      total: money(o.totalAmount, o.currency),
       customer_name: name ?? '',
       created_at: iso(o.createdAt) as string,
     })),
@@ -176,25 +176,24 @@ export async function metrics(ctx: Context, vendor: Vendor, period: DashboardPer
   };
 }
 
-/** Paid orders' totals by payment date, from `from` (and before `to`). XOF counts orders priced in XOF only. */
+/** Paid orders' totals by payment date, from `from` (and before `to`), in the vendor's currency (minor units). */
 async function revenueBetween(ctx: Context, vendor: Vendor, from: Date, to?: Date) {
   const [r] = await ctx.db
     .select({
-      xof: sql<number>`coalesce(sum(${orders.totalXof}) filter (where ${orders.pricingCurrency} = 'XOF'), 0)::bigint`,
-      msat: sql<number>`coalesce(sum(${orders.totalMsat}), 0)::bigint`,
+      total: sql<number>`coalesce(sum(${orders.totalAmount}), 0)::bigint`,
     })
     .from(orders)
     .where(
       and(
         eq(orders.vendorId, vendor.id),
+        eq(orders.currency, vendor.currency),
         inArray(orders.status, ['paid', 'fulfilled']),
         gte(orders.paidAt, from),
         ...(to ? [lt(orders.paidAt, to)] : []),
       ),
     );
-  return { xof: Number(r?.xof ?? 0), sat: Math.floor(Number(r?.msat ?? 0) / 1000) };
+  return money(Number(r?.total ?? 0), vendor.currency);
 }
-
 /**
  * The dashboard's numbers: the agent's metrics, plus the sales chart (paid orders and their revenue, by day, or
  * by month for the year) and the revenue of the period just before, for the trend. Not sent to the agent: the
@@ -209,23 +208,24 @@ export async function dashboardMetrics(ctx: Context, vendor: Vendor, period: Das
     .select({
       bucket: sql<string>`to_char(date_trunc(${unit}, ${orders.paidAt} at time zone 'UTC'), 'YYYY-MM-DD')`,
       paid: sql<number>`count(*)::int`,
-      xof: sql<number>`coalesce(sum(${orders.totalXof}) filter (where ${orders.pricingCurrency} = 'XOF'), 0)::bigint`,
+      revenue: sql<number>`coalesce(sum(${orders.totalAmount}), 0)::bigint`,
     })
     .from(orders)
     .where(
       and(
         eq(orders.vendorId, vendor.id),
+        eq(orders.currency, vendor.currency),
         inArray(orders.status, ['paid', 'fulfilled']),
         gte(orders.paidAt, from),
       ),
     )
     .groupBy(sql`1`);
   const byBucket = new Map(rows.map((r) => [r.bucket, r]));
-  const series: { date: string; orders: number; revenue_xof: number }[] = [];
+  const series: { date: string; orders: number; revenue: number }[] = [];
   for (const d = new Date(from); d <= now; ) {
     const key = d.toISOString().slice(0, 10);
     const r = byBucket.get(key);
-    series.push({ date: key, orders: r?.paid ?? 0, revenue_xof: Number(r?.xof ?? 0) });
+    series.push({ date: key, orders: r?.paid ?? 0, revenue: Number(r?.revenue ?? 0) });
     if (unit === 'month') d.setUTCMonth(d.getUTCMonth() + 1);
     else d.setUTCDate(d.getUTCDate() + 1);
   }

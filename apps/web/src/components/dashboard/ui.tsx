@@ -3,6 +3,7 @@
 // The dashboard's small pieces, with the draft's markup and class names (dashboard.css).
 import { type ReactNode, useEffect, useId } from 'react';
 import { errorText } from './data';
+import { t } from './format';
 import { CircleCheck, Clock, type IconComponent, X } from './icons';
 
 export function PageTitle({
@@ -132,11 +133,11 @@ export function Failed({ error, retry }: { error: unknown; retry: () => void }) 
   return (
     <div className="panel">
       <div className="empty-state" role="alert">
-        <strong>Impossible de charger</strong>
+        <strong>{t('Impossible de charger', 'Could not load')}</strong>
         {errorText(error)}
         <div style={{ marginTop: 16 }}>
           <button type="button" className="button small" onClick={retry}>
-            Réessayer
+            {t('Réessayer', 'Try again')}
           </button>
         </div>
       </div>
@@ -181,7 +182,12 @@ export function Modal({
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby={id}>
         <div className="modal-head">
           <h2 id={id}>{title}</h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Fermer">
+          <button
+            type="button"
+            className="icon-button"
+            onClick={onClose}
+            aria-label={t('Fermer', 'Close')}
+          >
             <X size={16} />
           </button>
         </div>

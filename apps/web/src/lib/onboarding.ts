@@ -1,10 +1,12 @@
-import { ApiError } from './browser-api';
-import type { LiveBlocker, Vendor } from './vendor-types';
+import { isSupportedCurrency, SUPPORTED_CURRENCIES } from '@selly/money';
+import { ApiError, problemMessage } from './browser-api';
+import type { Lang } from './i18n';
+import type { Vendor } from './vendor-types';
 
-/** The slug core accepts (docs/api.json, VendorCreateRequest). */
+/** The slug core accepts (VendorCreateRequest). */
 export const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 
-/** "Awa Style & Co" becomes "awa-style-co". Accents are dropped, anything else becomes a dash. */
+/** "Maple & Thread Co" becomes "maple-thread-co". Accents are dropped, anything else becomes a dash. */
 export function slugify(name: string): string {
   return name
     .normalize('NFD')
@@ -17,8 +19,8 @@ export function slugify(name: string): string {
 }
 
 /**
- * A WhatsApp number as E.164. Accepts "+221 77 123 45 67", "00221771234567" and a Senegalese
- * mobile number without its country code ("77 123 45 67"). Returns null when it cannot be read.
+ * A contact phone number as E.164. Accepts "+1 415 555 0123" and "001 415 555 0123". A number without its country
+ * code is refused: no country is assumed. Returns null when it cannot be read.
  */
 export function toE164(input: string): string | null {
   const raw = input.trim();
@@ -27,7 +29,6 @@ export function toE164(input: string): string | null {
   let e164: string;
   if (raw.startsWith('+')) e164 = `+${digits}`;
   else if (digits.startsWith('00')) e164 = `+${digits.slice(2)}`;
-  else if (/^7\d{8}$/.test(digits)) e164 = `+221${digits}`;
   else return null;
   return /^\+[1-9]\d{7,14}$/.test(e164) ? e164 : null;
 }
@@ -36,48 +37,120 @@ export function toE164(input: string): string | null {
 export function safeNext(next: string | null | undefined): string | null {
   if (!next) return null;
   if (!next.startsWith('/app') || next.startsWith('//') || next.includes('\\')) return null;
+  // The sign-in pages themselves are not a destination.
+  if (/^\/app\/(login|signup)(\/|\?|$)/.test(next)) return null;
   return next;
 }
 
-export type OnboardingStep = 'shop' | 'wallet' | 'plan' | 'done';
-
-/**
- * The first thing still missing for a shop to go live. Core starts the free trial with the shop, so only a key that
- * already had a trial lands on the plan step. The wallet is optional here: without one the shop is live but takes
- * no orders, and the wizard offers it once, right after the shop is created.
- */
-export function stepFor(vendor: Pick<Vendor, 'live' | 'live_blockers'>): OnboardingStep {
-  if (vendor.live) return 'done';
-  const has = (b: LiveBlocker) => vendor.live_blockers.includes(b);
-  if (has('subscription_required')) return 'plan';
-  return 'done';
-}
-
-const MESSAGES: Record<string, string> = {
-  NETWORK: 'No connection. Check your network and try again.',
-  RATE_LIMITED: 'Too many attempts. Wait a moment and try again.',
-  UNAUTHORIZED: 'Your session has ended. Please sign in again.',
-  CHALLENGE_INVALID: 'The sign-in request expired or was not valid. Please try again.',
-  STEP_UP_REQUIRED: 'Confirm with your Nostr key first.',
-  NWC_URI_INVALID: 'This connection link is not valid. Copy it again from your wallet.',
-  NWC_PERMISSIONS_TOO_BROAD:
-    'This connection can spend your funds. Create a receive-only connection in your wallet.',
-  NWC_METHODS_MISSING: 'This wallet cannot create or check invoices.',
-  NWC_TIMEOUT: 'Your wallet does not answer. Is it online?',
-  NWC_WALLET_ERROR: 'The wallet refused the request, or sent back an invalid invoice.',
-  TRIAL_ALREADY_USED:
-    'You have already used your free trial. You can choose a plan from the dashboard.',
-  PAYMENT_UNAVAILABLE: 'Payments are briefly unavailable. Try again in a moment.',
-  INTERNAL: 'Something went wrong on our side. Try again in a moment.',
+/** The currency most likely wanted for a browser locale ("en-GB" gives GBP). USD when nothing matches. */
+const REGION_CURRENCY: Record<string, string> = {
+  US: 'USD',
+  CA: 'CAD',
+  GB: 'GBP',
+  AU: 'AUD',
+  NZ: 'NZD',
+  CH: 'CHF',
+  SE: 'SEK',
+  NO: 'NOK',
+  DK: 'DKK',
+  PL: 'PLN',
+  CZ: 'CZK',
+  HU: 'HUF',
+  RO: 'RON',
+  BG: 'BGN',
+  JP: 'JPY',
+  KR: 'KRW',
+  SG: 'SGD',
+  HK: 'HKD',
+  IN: 'INR',
+  AE: 'AED',
+  SA: 'SAR',
+  IL: 'ILS',
+  MX: 'MXN',
+  BR: 'BRL',
+  ZA: 'ZAR',
+  TH: 'THB',
+  MY: 'MYR',
+  PH: 'PHP',
+  ID: 'IDR',
+  TR: 'TRY',
+  NG: 'NGN',
+  KE: 'KES',
+  GH: 'GHS',
+  EG: 'EGP',
+  MA: 'MAD',
+  AT: 'EUR',
+  BE: 'EUR',
+  CY: 'EUR',
+  DE: 'EUR',
+  EE: 'EUR',
+  ES: 'EUR',
+  FI: 'EUR',
+  FR: 'EUR',
+  GR: 'EUR',
+  HR: 'EUR',
+  IE: 'EUR',
+  IT: 'EUR',
+  LT: 'EUR',
+  LU: 'EUR',
+  LV: 'EUR',
+  MT: 'EUR',
+  NL: 'EUR',
+  PT: 'EUR',
+  SI: 'EUR',
+  SK: 'EUR',
 };
 
+export function guessCurrency(locale: string | null | undefined): string {
+  const region = /^[a-z]{2,3}[-_]([A-Za-z]{2})\b/.exec(locale ?? '')?.[1]?.toUpperCase();
+  const code = region ? REGION_CURRENCY[region] : undefined;
+  return code && isSupportedCurrency(code) ? code : 'USD';
+}
+
+/** The shop language for a browser locale: French for fr*, English for everything else. */
+export const guessLocale = (locale: string | null | undefined): string =>
+  locale?.toLowerCase().startsWith('fr') ? 'fr-FR' : 'en-US';
+
+export { SUPPORTED_CURRENCIES };
+
+export type OnboardingStep = 'shop' | 'payouts' | 'product' | 'done';
+
+/**
+ * Where a signed-in vendor stands. An account without a shop starts at the shop step (that is a 404 from
+ * GET /vendors/me, handled by the wizard). A suspended plan is handled by the dashboard, not by the wizard.
+ */
+export function stepFor(vendor: Pick<Vendor, 'live' | 'live_blockers'>): OnboardingStep {
+  if (vendor.live_blockers.includes('subscription_suspended')) return 'done';
+  return vendor.live_blockers.includes('payouts_missing') ? 'payouts' : 'done';
+}
+
 /** A sentence for the vendor. Core's own explanation is kept for validation errors, where it names the field. */
-export function describeError(err: unknown): string {
+export function describeError(err: unknown, lang: Lang = 'en'): string {
   if (err instanceof ApiError) {
     const { code, detail } = err.problem;
     if (code === 'VALIDATION_FAILED' && detail) return detail;
-    return MESSAGES[code] ?? 'Something went wrong. Please try again.';
+    switch (code) {
+      case 'UNAUTHORIZED':
+        return lang === 'fr'
+          ? 'Votre session est terminée. Reconnectez-vous.'
+          : 'Your session has ended. Please sign in again.';
+      case 'STEP_UP_REQUIRED':
+        return lang === 'fr'
+          ? 'Confirmez d’abord votre mot de passe.'
+          : 'Confirm your password first.';
+      case 'TRIAL_ALREADY_USED':
+        return lang === 'fr'
+          ? 'Vous avez déjà utilisé votre essai gratuit. Choisissez une formule depuis le tableau de bord.'
+          : 'You have already used your free trial. You can choose a plan from the dashboard.';
+      case 'INTERNAL':
+        return lang === 'fr'
+          ? 'Un problème est survenu de notre côté. Réessayez dans un instant.'
+          : 'Something went wrong on our side. Try again in a moment.';
+      default:
+        return problemMessage(err.problem, lang);
+    }
   }
-  if (err instanceof Error && err.name === 'KeyError') return err.message;
-  return 'Something went wrong. Please try again.';
+  return lang === 'fr'
+    ? 'Une erreur s’est produite. Réessayez.'
+    : 'Something went wrong. Please try again.';
 }

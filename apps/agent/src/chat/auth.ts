@@ -114,7 +114,7 @@ export function verifyEventSignature(
   if (!header) return false;
   const parts = Object.fromEntries(
     header.split(',').map((p) => {
-      const i = p.indexOf('=');
+      const i = p.search('=');
       return [p.slice(0, i).trim(), p.slice(i + 1).trim()];
     }),
   );

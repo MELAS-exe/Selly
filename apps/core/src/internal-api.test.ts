@@ -7,12 +7,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assertContract } from './contract';
 import { BACKOFF_MS, dispatchOnce, MAX_ATTEMPTS } from './modules/events/dispatcher';
 import { publishEvent } from './modules/events/outbox';
-import { reconcileOnce } from './modules/payments/service';
 import {
   createShop,
   createTestApp,
   idemKey,
   orderPayload,
+  payOrder,
   SERVICE_TOKEN,
   type TestApp,
 } from './test-helpers';
@@ -44,19 +44,18 @@ async function call(
   return { status: res.statusCode, body };
 }
 
-const placeOrder = async (slug: string, variantId: string, phone = '+221771234567') => {
+const placeOrder = async (slug: string, variantId: string, phone = '+14155550101') => {
   const res = await t.app.inject({
     method: 'POST',
     url: '/api/v1/orders',
     payload: orderPayload(slug, variantId, {
-      customer: { display_name: 'Fatou', phone_e164: phone },
+      customer: { display_name: 'Maya', phone_e164: phone },
     }),
     headers: { 'idempotency-key': idemKey() },
   });
   expect(res.statusCode, res.body).toBe(201);
   return res.json() as {
     order: { id: string; number: string; public_token: string };
-    invoice: { payment_hash: string };
     checkout_url: string;
   };
 };
@@ -80,7 +79,7 @@ describe('vendor lookup and profile', () => {
       display_name: 'Shop ia-lookup',
       store_status: 'active',
       chat_enabled: true,
-      locale: 'fr-SN',
+      locale: 'en-US',
     });
     expect(
       (await call('GET', '/internal/v1/stores/{slug}/vendor', '/internal/v1/stores/nobody/vendor'))
@@ -97,13 +96,13 @@ describe('vendor lookup and profile', () => {
     );
     expect(r.body).toMatchObject({
       vendor_id: s.vendorId,
-      pricing_currency: 'XOF',
+      currency: 'USD',
+      contact_phone_e164: null,
       tone: 'friendly',
       negotiation: { mode: 'allow', max_discount_pct: 10 },
-      delivery: { zones: [{ id: 'plateau', fee: { amount: 1000, currency: 'XOF' } }] },
+      delivery: { zones: [{ id: 'local', fee: { amount: 500, currency: 'USD' } }] },
       store_url: 'http://localhost:3000/s/ia-profile',
-      languages: ['fr'],
-      whatsapp_link: null,
+      languages: ['en'],
     });
   });
 
@@ -170,7 +169,7 @@ describe('entitlements and usage', () => {
       plan_id: 'starter',
       subscription_status: 'active',
       agent_enabled: true,
-      features: { voice_notes: false, nostr_dm_alerts: false },
+      features: { voice_notes: false, email_alerts: false },
       limits: { products: 30, agent_turns_per_month: 300, drafts_per_month: 10 },
       usage: { products: 1, agent_turns: 0, drafts: 0, month: '2026-11' },
       valid_for_seconds: 60,
@@ -236,17 +235,17 @@ describe('catalog for the agent', () => {
     const url = (q: string) => `/internal/v1/vendors/${s.vendorId}/products/search?${q}`;
     const tpl = '/internal/v1/vendors/{id}/products/search';
 
-    const found = await call('GET', tpl, url('q=robe&size=T42&color=NOIR'));
+    const found = await call('GET', tpl, url('q=dress&size=T42&color=BLACK'));
     expect(found.body.results).toHaveLength(1);
     expect(found.body.results[0]).toMatchObject({
       product_id: s.productId,
-      title: 'Robe wax noire',
-      url: 'http://localhost:3000/s/ia-search/p/robe-wax-noire',
+      title: 'Black wrap dress',
+      url: 'http://localhost:3000/s/ia-search/p/black-wrap-dress',
       variants: [{ variant_id: s.variantId, available: 3 }],
     });
-    expect((await call('GET', tpl, url('q=elegant'))).body.results).toHaveLength(1);
-    expect((await call('GET', tpl, url('q=robe&size=44'))).body.results).toHaveLength(0);
-    expect((await call('GET', tpl, url('max_price_xof=10000'))).body.results).toHaveLength(0);
+    expect((await call('GET', tpl, url('q=midi'))).body.results).toHaveLength(1);
+    expect((await call('GET', tpl, url('q=dress&size=44'))).body.results).toHaveLength(0);
+    expect((await call('GET', tpl, url('max_price=5000'))).body.results).toHaveLength(0);
     expect((await call('GET', tpl, url('limit=6'))).status).toBe(422);
     // The other shop has the same product; it never shows up here.
     expect(
@@ -265,19 +264,19 @@ describe('catalog for the agent', () => {
         .set({ options })
         .where(eq(core.productVariants.id, s.variantId));
 
-    await named({ Pointure: '42', Couleur: 'Noir' });
-    expect(await search('q=robe&size=42&color=noir')).toHaveLength(1);
-    expect(await search('q=robe&size=pointure 42')).toHaveLength(1);
-    expect(await search('q=robe&size=44')).toHaveLength(0);
-    expect(await search('q=robe&color=rouge')).toHaveLength(0);
+    await named({ Pointure: '42', Couleur: 'Black' });
+    expect(await search('q=dress&size=42&color=black')).toHaveLength(1);
+    expect(await search('q=dress&size=pointure 42')).toHaveLength(1);
+    expect(await search('q=dress&size=44')).toHaveLength(0);
+    expect(await search('q=dress&color=red')).toHaveLength(0);
 
     await named({ taille: 'M' });
-    expect(await search('q=robe&size=m')).toHaveLength(1);
-    expect(await search('q=robe&size=L')).toHaveLength(0);
+    expect(await search('q=dress&size=m')).toHaveLength(1);
+    expect(await search('q=dress&size=L')).toHaveLength(0);
 
     // An option that is not a size never answers for one.
     await named({ format: '42' });
-    expect(await search('q=robe&size=42')).toHaveLength(0);
+    expect(await search('q=dress&size=42')).toHaveLength(0);
   });
 
   it('gives exact stock for a product of this vendor only', async () => {
@@ -308,11 +307,11 @@ describe('catalog for the agent', () => {
       'PATCH',
       tpl,
       url,
-      { price: { amount: 17000, currency: 'XOF' } },
+      { price: { amount: 8900, currency: 'USD' } },
       { 'x-actor': `vendor:${s.vendorId}` },
     );
     expect(r.body).toMatchObject({
-      price: { amount: 17000, currency: 'XOF' },
+      price: { amount: 8900, currency: 'USD' },
       variants: [{ on_hand: 3, reserved: 0, available: 3 }],
     });
     const [log] = await t.db
@@ -321,11 +320,11 @@ describe('catalog for the agent', () => {
       .where(and(eq(core.auditLog.action, 'price.changed'), eq(core.auditLog.target, s.productId)));
     expect(log).toMatchObject({
       actor: `vendor:${s.vendorId}`,
-      details: { from: 15000, to: 17000, change_pct: 13 },
+      details: { from: 7900, to: 8900, change_pct: 13 },
     });
 
     expect(
-      (await call('PATCH', tpl, url, { price: { amount: 17000, currency: 'SAT' } })).status,
+      (await call('PATCH', tpl, url, { price: { amount: 8900, currency: 'EUR' } })).status,
     ).toBe(422);
     expect((await call('PATCH', tpl, url, { image_keys: ['uploads/x.jpg'] })).status).toBe(422);
     expect(
@@ -389,8 +388,8 @@ describe('orders for the agent', () => {
   it('finds an order by number or id, lists, fulfils and counts', async () => {
     const s = await createShop(t.db, 'ia-orders', { stock: 10 });
     const other = await createShop(t.db, 'ia-orders-other');
-    const a = await placeOrder('ia-orders', s.variantId, '+221770000001');
-    await placeOrder('ia-orders', s.variantId, '+221770000002');
+    const a = await placeOrder('ia-orders', s.variantId, '+14155550001');
+    await placeOrder('ia-orders', s.variantId, '+14155550002');
 
     const byNumber = await call(
       'GET',
@@ -402,7 +401,7 @@ describe('orders for the agent', () => {
       status: 'pending_payment',
       paid_at: null,
       fulfilled_at: null,
-      total: { amount: 16000, currency: 'XOF' },
+      total: { amount: 8400, currency: 'USD' },
     });
     expect(
       (
@@ -427,13 +426,12 @@ describe('orders for the agent', () => {
     const tplF = '/internal/v1/vendors/{id}/orders/{order_ref}/fulfill';
     expect((await call('POST', tplF, fulfil, {})).status).toBe(422); // not paid yet
 
-    t.provider.pay(a.invoice.payment_hash);
-    await reconcileOnce(t.ctx);
+    await payOrder(t, a.order.public_token);
     const done = await call(
       'POST',
       tplF,
       fulfil,
-      { note: 'Livré par Moussa' },
+      { note: 'Delivered by Noah' },
       { 'x-actor': `vendor:${s.vendorId}` },
     );
     expect(done.body).toMatchObject({ status: 'fulfilled', fulfilled_at: '2026-11-17T10:00:00Z' });
@@ -467,7 +465,7 @@ describe('orders for the agent', () => {
     expect(m.body).toMatchObject({
       period: '7d',
       orders: { created: 2, paid: 1, fulfilled: 1, pending: 1, expired: 0 },
-      revenue: { xof: 16000, sat: 27103 },
+      revenue: { amount: 8400, currency: 'USD' },
       chats_waiting: 0,
     });
   });

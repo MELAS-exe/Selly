@@ -50,7 +50,9 @@ describe('core schema migrations', () => {
 
   it('refuses a currency that is not an ISO code', async () => {
     await expect(
-      t.db.insert(core.vendors).values({ displayName: 'Bad Currency', slug: 'bad-currency', currency: 'usd' }),
+      t.db
+        .insert(core.vendors)
+        .values({ displayName: 'Bad Currency', slug: 'bad-currency', currency: 'usd' }),
     ).rejects.toThrow();
   });
 

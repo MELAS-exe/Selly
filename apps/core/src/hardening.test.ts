@@ -1,5 +1,5 @@
 // Running core on several processes: live streams woken by LISTEN/NOTIFY, one job leader by advisory lock, and
-// invoices paid after they expired.
+// checkouts paid after they expired.
 import { core } from '@selly/db';
 import { eq } from '@selly/db/orm';
 import type pg from 'pg';
@@ -12,11 +12,13 @@ import {
   createVendorSession,
   idemKey,
   orderPayload,
+  payOrder,
   reconcileLateOnce,
-  reconcileLateSubscriptionInvoices,
+  reconcileLateSubscriptionPayments,
   reconcileOnce,
-  reconcileSubscriptionInvoices,
+  reconcileSubscriptionPayments,
   SERVICE_TOKEN,
+  startCheckout,
   type TestApp,
 } from './testing';
 
@@ -51,7 +53,7 @@ function read(url: string, headers: Record<string, string> = {}) {
   return { ready, text: () => text, close: () => ctrl.abort() };
 }
 
-const placeOrder = async (slug: string, variantId: string) => {
+const place = async (slug: string, variantId: string) => {
   const res = await t.app.inject({
     method: 'POST',
     url: '/api/v1/orders',
@@ -61,7 +63,6 @@ const placeOrder = async (slug: string, variantId: string) => {
   expect(res.statusCode, res.body).toBe(201);
   return res.json() as {
     order: { id: string; public_token: string };
-    invoice: { payment_hash: string };
   };
 };
 
@@ -76,7 +77,7 @@ describe('live streams wake on LISTEN/NOTIFY', () => {
       method: 'POST',
       url: `/internal/v1/vendors/${s.vendorId}/notifications`,
       headers: { authorization: `Bearer ${SERVICE_TOKEN}` },
-      payload: { type: 'conversation.new', title: 'Fatou' },
+      payload: { type: 'conversation.new', title: 'Maya' },
     });
     expect(res.statusCode).toBe(202);
     await expect.poll(() => stream.text(), { timeout: 2000 }).toContain('event: conversation.new');
@@ -85,12 +86,12 @@ describe('live streams wake on LISTEN/NOTIFY', () => {
 
   it('tells the checkout page the order is paid as soon as it settles', async () => {
     const s = await createShop(t.db, 'signal-b');
-    const o = await placeOrder('signal-b', s.variantId);
+    const o = await place('signal-b', s.variantId);
+    await startCheckout(t, o.order.public_token);
     const stream = read(`${base}/api/v1/checkout/${o.order.public_token}/events`);
     await stream.ready;
     await expect.poll(() => stream.text(), { timeout: 2000 }).toContain('"pending_payment"');
-    t.provider.pay(o.invoice.payment_hash);
-    await reconcileOnce(t.ctx);
+    await payOrder(t, o.order.public_token);
     await expect.poll(() => stream.text(), { timeout: 2000 }).toContain('"status":"paid"');
     stream.close();
   });
@@ -145,29 +146,30 @@ describe('job leader', () => {
 });
 
 describe('late payments', () => {
-  it('records an order paid after its invoice expired', async () => {
+  it('records an order paid after its checkout expired', async () => {
     const s = await createShop(t.db, 'late-order', { stock: 3 });
-    const o = await placeOrder('late-order', s.variantId);
-    t.clock.advance(23 * 60_000); // 20-minute invoice plus 2 minutes of grace
+    const o = await place('late-order', s.variantId);
+    const { providerSessionId } = await startCheckout(t, o.order.public_token);
+    t.clock.advance(40 * 60_000); // the session plus 2 minutes of grace
     await reconcileOnce(t.ctx);
     const status = async () =>
       (await t.db.select().from(core.orders).where(eq(core.orders.id, o.order.id)))[0]?.status;
     expect(await status()).toBe('expired');
 
-    t.provider.pay(o.invoice.payment_hash);
-    await reconcileOnce(t.ctx); // only open invoices: nothing yet
+    (t.fake as NonNullable<typeof t.fake>).markPaid(providerSessionId);
+    await reconcileOnce(t.ctx); // only open sessions: nothing yet
     expect(await status()).toBe('expired');
     expect(await reconcileLateOnce(t.ctx)).toMatchObject({ settled: 1 });
     expect(await status()).toBe('paid');
     expect(await reconcileLateOnce(t.ctx)).toMatchObject({ settled: 0 });
   });
 
-  it('extends a subscription paid after its invoice expired', async () => {
+  it('extends a subscription paid after its checkout expired', async () => {
     const s = await createShop(t.db, 'late-sub');
     const { cookie } = await createVendorSession(t, s.vendorId);
     const res = await t.app.inject({
       method: 'POST',
-      url: '/api/v1/vendors/me/subscription/invoices',
+      url: '/api/v1/vendors/me/subscription/checkout',
       headers: {
         origin: 'http://localhost:3000',
         cookie: `selly_session=${cookie}`,
@@ -178,13 +180,18 @@ describe('late payments', () => {
     expect(res.statusCode, res.body).toBe(201);
     const inv = res.json();
     t.clock.advance(61 * 60_000);
-    await reconcileSubscriptionInvoices(t.ctx);
-    t.provider.pay(inv.payment_hash);
-    expect(await reconcileLateSubscriptionInvoices(t.ctx)).toMatchObject({ settled: 1 });
+    await reconcileSubscriptionPayments(t.ctx);
+    const [pending] = await t.db
+      .select()
+      .from(core.subscriptionPayments)
+      .where(eq(core.subscriptionPayments.id, inv.id));
+    expect(pending?.status).toBe('expired');
+    (t.fake as NonNullable<typeof t.fake>).markPaid(pending?.providerSessionId as string);
+    expect(await reconcileLateSubscriptionPayments(t.ctx)).toMatchObject({ settled: 1 });
     const [row] = await t.db
       .select()
-      .from(core.subscriptionInvoices)
-      .where(eq(core.subscriptionInvoices.id, inv.id));
-    expect(row?.status).toBe('settled');
+      .from(core.subscriptionPayments)
+      .where(eq(core.subscriptionPayments.id, inv.id));
+    expect(row?.status).toBe('paid');
   });
 });

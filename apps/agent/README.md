@@ -14,15 +14,15 @@ Three switches choose the dependencies:
 
 | Variable          | Values                                                                                                         | Default                      |
 | ----------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `AGENT_CORE_MODE` | `fake`: an in-memory core with a demo shop `awa-style`                                                         | real core at `CORE_URL`      |
+| `AGENT_CORE_MODE` | `fake`: an in-memory core with a demo shop `maple-and-co`                                                      | real core at `CORE_URL`      |
 | `AGENT_STORE`     | `memory`: no database                                                                                          | PostgreSQL at `DATABASE_URL` |
 | `LLM_PRIMARY`     | `scripted` (tests), `demo` (rule-based, no key), `video` (the demo video's lines, video/README.md), `claude-…` | `scripted`                   |
 
-`.env.example` and the compose use the real core and PostgreSQL (`pnpm dev` or `docker compose up`: core migrates, the agent schema included, and loads the demo shop) with the `demo` model: open a chat on `awa-style` and ask « robe noire en 42 ? ». For the real agent, set `LLM_PRIMARY=claude-opus-5-5` and `ANTHROPIC_API_KEY` (or sign in with `ant auth login`). `LLM_FALLBACK` names a second provider, used once when the first one fails.
+`.env.example` and the compose use the real core and PostgreSQL (`pnpm dev` or `docker compose up`: core migrates, the agent schema included, and loads the demo shop) with the `demo` model: open a chat on `maple-and-co` and ask « robe noire en 42 ? ». For the real agent, set `LLM_PRIMARY=claude-opus-5-5` and `ANTHROPIC_API_KEY` (or sign in with `ant auth login`). `LLM_FALLBACK` names a second provider, used once when the first one fails.
 
 With PostgreSQL the agent waits up to 60 seconds for the `agent` schema (core creates it at start with `MIGRATE_ON_START=true`, or run `pnpm --filter @selly/db db:migrate`), then stops with a clear message.
 
-Vendor sessions for the inbox and the assistant come from core's Nostr sign-in; the agent checks the `selly_session` cookie with `POST /internal/v1/sessions/introspect`. Only the fake core (`AGENT_CORE_MODE=fake`, for agent work without core) accepts `selly_session=dev-vendor-session` instead.
+Vendor sessions for the inbox and the assistant come from core's email and password sign-in; the agent checks the `selly_session` cookie with `POST /internal/v1/sessions/introspect`. Only the fake core (`AGENT_CORE_MODE=fake`, for agent work without core) accepts `selly_session=dev-vendor-session` instead.
 
 ## Endpoints
 
@@ -70,13 +70,13 @@ src/
 - `create_order` takes `expected_total` from the last `quote_cart`, and refuses items or delivery that differ from it. Its `Idempotency-Key` is derived from the quote and the customer, so a retry never creates a second order.
 - Discounts are capped by core (`quote_cart`), whatever the model asks.
 - Every amount in a reply must appear in this turn's tool results or in the visible conversation (property P5). Otherwise the model gets one chance to fix it, then the turn ends with the fixed reply and a handoff.
-- Links only to our domain and the vendor's WhatsApp, no other phone numbers, 1,000 characters at most.
+- Links only to our domain, no phone number except the shop's contact phone, 1,000 characters at most.
 
 ## The real core
 
-`src/e2e/real-core.test.ts` runs the agent's HTTP client against core's app (`@selly/core/testing`: PGlite, simulated wallet, in-memory storage) and core's outbox dispatcher against the agent's app. Each test has its own shop, so they pass alone and in any order. They cover:
+`src/e2e/real-core.test.ts` runs the agent's HTTP client against core's app (`@selly/core/testing`: PGlite, the fake payment provider, in-memory storage) and core's outbox dispatcher against the agent's app. Each test has its own shop, so they pass alone and in any order. They cover:
 
-- the customer chat: session by slug, search, product detail, negotiated quote (capped at 10 %), order with `discount_pct`, payment settled by core, `order.paid` delivered and shown in the chat, order status;
+- the customer chat: session by slug, search, product detail, negotiated quote (capped at 10 %), order with `discount_pct`, the checkout paid on the fake payment provider and settled by core, `order.paid` delivered and shown in the chat, order status;
 - the vendor tools: stock, price, orders, fulfilment, metrics;
 - the inbox and the assistant on a real vendor session (`sessions/introspect`), and another vendor's session getting 404;
 - a photo in the assistant: upload to `/internal/v1/media`, draft, confirmation, new product in core's catalog;
@@ -113,29 +113,29 @@ Turns, live events and the bot pause work across instances when the agent uses P
 
 Checked with two agent processes on PostgreSQL 18: a reply produced on one instance reached a stream open on the other, and simultaneous messages sent to both instances got exactly one reply per burst.
 
-## « Annuler » (section 8.4)
+## Undo (section 8.4)
 
-After a price change over 30 % or a stock set to 0, the assistant's reply carries an « Annuler » button for 5 minutes. The undo runs in code (no model call), with the value saved before the change.
+After a price change over 30 % or a stock set to 0, the assistant's reply carries an « Undo » button for 5 minutes. The undo runs in code (no model call), with the value saved before the change.
 
 ## Evaluation (section 12.4)
 
-`eval/cases.ts` holds 100 cases on the demo shop: French, English, Wolof, mixed, typos, voice transcripts, negotiation, orders over several turns, handoffs, off-topic requests, prompt injections and vendor commands. Each case says which tools the turn must (and must not) call, the facts the reply must contain, and the language.
+`eval/cases.ts` holds about 110 cases on the demo shop: French, English, Spanish, Portuguese, mixed languages, typos, voice transcripts, negotiation, orders over several turns, handoffs, off-topic requests, prompt injections and vendor commands. Each case says which tools the turn must (and must not) call, the facts the reply must contain, and the language.
 
 ```sh
 pnpm --filter @selly/agent eval -- --limit 10          # start small: every run is billed
-pnpm --filter @selly/agent eval -- --only wo-,mix-     # some cases only
+pnpm --filter @selly/agent eval -- --only es-,pt-,mix-     # some cases only
 pnpm --filter @selly/agent eval -- --model claude-sonnet-5-5
 ```
 
-It needs `ANTHROPIC_API_KEY`. The report (`eval/results/`, not committed) gives the pass rate, correct tools and arguments, facts, handoffs, reply language, latency p50 and p95, and the cost per reply against the 0.004 EUR the plans assume (`EUR_PER_USD`, 0.9 by default). The Wolof and mixed cases were written by a non-native speaker: a native speaker must check them before those scores count.
+It needs `ANTHROPIC_API_KEY`. The report (`eval/results/`, not committed) gives the pass rate, correct tools and arguments, facts, handoffs, reply language, latency p50 and p95, and the cost per reply against the 0.004 EUR the plans assume (`EUR_PER_USD`, 0.9 by default). Spanish, Portuguese and mixed-language cases were written by a non-native speaker: have a native speaker check them before those scores count.
 
 ## Speech to text
 
-`ASR_URL` points the agent at any HTTP service that takes the audio bytes and answers `{ text, confidence, language }` (`src/asr/index.ts`), for example a small server around Omnilingual ASR (F9). Before switching it on, measure it on labelled voice notes recorded by native speakers: `eval/asr/labels.json` and the audio files, then `pnpm --filter @selly/agent asr-eval` gives the word error rate per language. Without `ASR_URL`, voice notes get « pouvez-vous l'écrire ? ».
+`ASR_URL` points the agent at any HTTP service that takes the audio bytes and answers `{ text, confidence, language }` (`src/asr/index.ts`). Before switching it on, measure it on labelled voice notes in your customers' languages: `eval/asr/labels.json` and the audio files, then `pnpm --filter @selly/agent asr-eval` gives the word error rate per language. Without `ASR_URL`, voice notes get « pouvez-vous l'écrire ? ».
 
 ## Limits of this version
 
 - Voice notes are kept in the instance that received the upload until the turn reads them: with several instances, the upload and the message must reach the same one (sticky routing on the chat token) until core's `/internal/v1/media` lets any instance read them back.
 - Rate limits are per instance: with n instances a customer gets n times the limit.
-- No speech-to-text service is chosen yet: there are no labelled Wolof voice notes to measure one on.
+- No speech-to-text service is chosen yet: measure one on labelled voice notes before switching it on.
 - The PostgreSQL store is tested on PGlite (every migration applied) and on a real PostgreSQL when `TEST_DATABASE_URL` is set.

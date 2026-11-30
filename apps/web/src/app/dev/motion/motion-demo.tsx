@@ -9,7 +9,7 @@ import { PaymentSuccess } from '@/components/motion/payment-success';
 import { TypingDots } from '@/components/motion/typing-dots';
 import { WaxSkeleton } from '@/components/motion/wax-skeleton';
 
-/** A stand-in QR: a seeded 25x25 grid with the three finder squares. */
+/** A stand-in waiting graphic: a seeded 25x25 grid with the three finder squares. */
 function FakeQr() {
   let seed = 7;
   const cells: ReactNode[] = [];
@@ -32,7 +32,7 @@ function FakeQr() {
       viewBox="-2 -2 29 29"
       className="size-56 rounded-[var(--radius-tile)] bg-paper"
       role="img"
-      aria-label="QR code de paiement"
+      aria-label="Waiting for payment"
     >
       <g fill="#161a33">
         {cells}
@@ -78,14 +78,13 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 let id = 0;
 
 export function MotionDemo() {
-  const [total, setTotal] = useState(20000);
-  const [sats, setSats] = useState(37664);
+  const [total, setTotal] = useState(2000);
   const [expiresAt, setExpiresAt] = useState(() => Date.now() + 14 * 60_000 + 32_000);
   const [paid, setPaid] = useState(false);
   const [typing, setTyping] = useState(false);
   const [messages, setMessages] = useState<
     { id: number; from: 'customer' | 'agent'; text: string }[]
-  >([{ id: -1, from: 'customer', text: 'Bonjour, vous avez les baskets en 42 ?' }]);
+  >([{ id: -1, from: 'customer', text: 'Hi, do you have the white sneakers in size 42?' }]);
   const [loading, setLoading] = useState(true);
 
   const say = (from: 'customer' | 'agent', text: string) =>
@@ -94,39 +93,34 @@ export function MotionDemo() {
   return (
     <main className="mx-auto max-w-xl px-4 pb-24">
       <div aria-hidden="true" className="wax -mx-4 h-1.5" />
-      <h1 className="pt-6 text-[1.75rem] font-bold">Animations Selly</h1>
-      <p className="mt-1 text-muted">Chaque brique, dans chaque état. Page de développement.</p>
+      <h1 className="pt-6 text-[1.75rem] font-bold">Selly animations</h1>
+      <p className="mt-1 text-muted">Every building block in every state. Development page.</p>
 
-      <Section title="NumberRoll : total et sats">
+      <Section title="NumberRoll: order total">
         <p className="text-3xl font-bold">
-          <NumberRoll value={total} kind="xof" />
-        </p>
-        <p className="text-muted">
-          soit environ <NumberRoll value={sats} kind="sats" />
+          <NumberRoll amount={total} currency="USD" />
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Step
             onClick={() => {
-              setTotal(45000);
-              setSats(84744);
+              setTotal(4500);
             }}
             wait={1200}
           >
-            Livraison ajoutée
+            Delivery added
           </Step>
           <Step
             onClick={() => {
-              setTotal(9500);
-              setSats(17890);
+              setTotal(950);
             }}
             wait={1200}
           >
-            Article retiré
+            Item removed
           </Step>
         </div>
       </Section>
 
-      <Section title="CountdownRing : temps pour payer">
+      <Section title="CountdownRing: time to pay">
         <CountdownRing expiresAt={expiresAt} />
         <div className="mt-4 flex flex-wrap gap-2">
           <Step onClick={() => setExpiresAt(Date.now() + 14 * 60_000 + 32_000)} wait={1500}>
@@ -136,14 +130,14 @@ export function MotionDemo() {
             2 minutes
           </Step>
           <Step onClick={() => setExpiresAt(Date.now() + 4_000)} wait={5500}>
-            4 secondes
+            4 seconds
           </Step>
         </div>
       </Section>
 
-      <Section title="ListeningPulse puis PaymentSuccess">
+      <Section title="ListeningPulse then PaymentSuccess">
         <div className="grid place-items-center py-4">
-          <PaymentSuccess paid={paid} message="Paiement reçu. Commande DMF8 confirmée.">
+          <PaymentSuccess paid={paid} message="Payment received. Order DMF8 confirmed.">
             <ListeningPulse active={!paid}>
               <FakeQr />
             </ListeningPulse>
@@ -151,15 +145,15 @@ export function MotionDemo() {
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <Step onClick={() => setPaid(false)} wait={3500}>
-            En attente
+            Waiting
           </Step>
           <Step onClick={() => setPaid(true)} wait={2500}>
-            Paiement reçu
+            Payment received
           </Step>
         </div>
       </Section>
 
-      <Section title="Chat : TypingDots et ChatBubbleIn">
+      <Section title="Chat: TypingDots and ChatBubbleIn">
         <div className="flex flex-col gap-2">
           {messages.map((m) => (
             <ChatBubbleIn key={m.id} from={m.from}>
@@ -174,29 +168,29 @@ export function MotionDemo() {
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           <Step onClick={() => setTyping(true)} wait={1500}>
-            L'assistant écrit
+            The assistant is typing
           </Step>
           <Step
             onClick={() => {
               setTyping(false);
-              say('agent', 'Oui, il reste deux paires en 42. Je vous en mets une de côté ?');
+              say('agent', 'Yes, two pairs left in 42. Shall I set one aside for you?');
             }}
             wait={1200}
           >
-            Réponse
+            Reply
           </Step>
-          <Step onClick={() => say('customer', 'Oui, avec livraison au Plateau.')} wait={1200}>
-            Message client
+          <Step onClick={() => say('customer', 'Yes, with delivery downtown.')} wait={1200}>
+            Customer message
           </Step>
         </div>
       </Section>
 
-      <Section title="WaxSkeleton : chargement">
+      <Section title="WaxSkeleton: loading">
         <div className="grid grid-cols-2 gap-3">
           {loading ? (
             <>
               <div className="space-y-2">
-                <WaxSkeleton shape="tile" label="Chargement des articles" />
+                <WaxSkeleton shape="tile" label="Loading items" />
                 <WaxSkeleton />
               </div>
               <div className="space-y-2">
@@ -205,7 +199,7 @@ export function MotionDemo() {
               </div>
             </>
           ) : (
-            ['Sac en cuir', 'Baskets blanches'].map((t, i) => (
+            ['Leather bag', 'White sneakers'].map((t, i) => (
               <div key={t} className="tile-in" style={{ '--i': i } as CSSProperties}>
                 <div
                   className={`wax-tile wax-${i + 2} aspect-square rounded-[var(--radius-tile)]`}
@@ -217,10 +211,10 @@ export function MotionDemo() {
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           <Step onClick={() => setLoading(true)} wait={2000}>
-            Chargement
+            Loading
           </Step>
           <Step onClick={() => setLoading(false)} wait={1500}>
-            Contenu
+            Content
           </Step>
         </div>
       </Section>

@@ -1,6 +1,6 @@
-// Alerts by email (architecture.md 3.4): the third channel next to Web Push and Nostr direct messages, for vendors
-// who live in their inbox. The vendor gives an address and confirms it with a code sent there; alerts only go to a
-// confirmed address, so nobody can point Selly's mail at someone else.
+// Email (design.md section 4): password reset links, the code that confirms an alert address, and alerts for
+// vendors who live in their inbox. Alerts only go to a confirmed address, so nobody can point Selly's mail at
+// someone else.
 //
 // Providers: none (default: no email at all), log (development: the message goes to core's log), resend (Resend's
 // HTTP API, RESEND_API_KEY and EMAIL_FROM). Another provider is one more `send`.
@@ -61,16 +61,15 @@ export function alertEmail(to: string, alert: Alert): EmailMessage {
   return {
     to,
     subject: alert.title,
-    text: `${alert.body}\n\n${alert.url}\n\nSelly : réglez vos alertes dans Réglages.`,
+    text: `${alert.body}\n\n${alert.url}\n\nSelly: change your alerts in Settings.`,
     html: `<div style="font-family:Arial,sans-serif;color:#173b32;max-width:520px">
 <h1 style="font-size:20px;font-weight:600">${escape(alert.title)}</h1>
 <p style="font-size:15px;line-height:1.5">${escape(alert.body)}</p>
-<p><a href="${escape(alert.url)}" style="display:inline-block;background:#173b32;color:#f6f4f0;padding:12px 18px;text-decoration:none">Ouvrir le tableau de bord</a></p>
-<p style="font-size:12px;color:#5c6f68">Selly · réglez vos alertes dans Réglages.</p>
+<p><a href="${escape(alert.url)}" style="display:inline-block;background:#173b32;color:#f6f4f0;padding:12px 18px;text-decoration:none">Open the dashboard</a></p>
+<p style="font-size:12px;color:#5c6f68">Selly · change your alerts in Settings.</p>
 </div>`,
   };
 }
-
 // ---------------------------------------------------------------------------------------------- the address
 
 const CODE_TTL_MS = 15 * 60_000;
@@ -105,14 +104,11 @@ async function saveAlerts(ctx: Context, v: Vendor, patch: RawEmail) {
 export async function requestEmail(ctx: Context, v: Vendor, rawAddress: string) {
   const address = rawAddress.trim().toLowerCase();
   if (!EMAIL.test(address))
-    throw new AppError('VALIDATION_FAILED', 'Cette adresse e-mail n’est pas valide.', {
+    throw new AppError('VALIDATION_FAILED', 'This email address is not valid.', {
       errors: [{ field: 'address', message: 'Invalid' }],
     });
   if (!ctx.email)
-    throw new AppError(
-      'VALIDATION_FAILED',
-      'L’envoi d’e-mails n’est pas configuré sur ce serveur.',
-    );
+    throw new AppError('VALIDATION_FAILED', 'Sending email is not set up on this server.');
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const updated = await saveAlerts(ctx, v, {
     email_pending: {
@@ -124,9 +120,9 @@ export async function requestEmail(ctx: Context, v: Vendor, rawAddress: string) 
   });
   await ctx.email.send({
     to: address,
-    subject: `Votre code Selly : ${code}`,
-    text: `Votre code pour recevoir les alertes de ${v.displayName} : ${code}\nIl expire dans 15 minutes. Si vous n’avez rien demandé, ignorez cet e-mail.`,
-    html: `<div style="font-family:Arial,sans-serif;color:#173b32"><p>Votre code pour recevoir les alertes de ${escape(v.displayName)} :</p><p style="font-size:28px;letter-spacing:6px;font-weight:700">${code}</p><p style="font-size:13px;color:#5c6f68">Il expire dans 15 minutes. Si vous n’avez rien demandé, ignorez cet e-mail.</p></div>`,
+    subject: `Your Selly code: ${code}`,
+    text: `Your code to receive the alerts of ${v.displayName}: ${code}\nIt expires in 15 minutes. If you did not ask for it, ignore this email.`,
+    html: `<div style="font-family:Arial,sans-serif;color:#173b32"><p>Your code to receive the alerts of ${escape(v.displayName)}:</p><p style="font-size:28px;letter-spacing:6px;font-weight:700">${code}</p><p style="font-size:13px;color:#5c6f68">It expires in 15 minutes. If you did not ask for it, ignore this email.</p></div>`,
   });
   return alertSettings(updated);
 }
@@ -135,14 +131,14 @@ export async function verifyEmail(ctx: Context, v: Vendor, code: string) {
   const pending = (v.settings as { alerts?: RawEmail }).alerts?.email_pending;
   const wrong = (detail: string) =>
     new AppError('VALIDATION_FAILED', detail, { errors: [{ field: 'code', message: detail }] });
-  if (!pending) throw wrong('Demandez d’abord un code.');
+  if (!pending) throw wrong('Ask for a code first.');
   if (Date.parse(pending.expires_at) < ctx.now().getTime() || pending.attempts >= MAX_ATTEMPTS) {
     await saveAlerts(ctx, v, { email_pending: null });
-    throw wrong('Ce code a expiré. Demandez-en un nouveau.');
+    throw wrong('This code has expired. Ask for a new one.');
   }
   if (hashCode(v.id, code.trim()) !== pending.code_hash) {
     await saveAlerts(ctx, v, { email_pending: { ...pending, attempts: pending.attempts + 1 } });
-    throw wrong('Ce code n’est pas le bon.');
+    throw wrong('This code is not correct.');
   }
   const updated = await saveAlerts(ctx, v, {
     email: { address: pending.address, verified_at: ctx.now().toISOString() },

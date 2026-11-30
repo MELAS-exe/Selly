@@ -3,15 +3,14 @@
 // Photo drafts (architecture.md 6.5 and 8.6): the vendor sends Selly a photo and a sentence, the vision model fills
 // a draft, and nothing is published before the vendor checks it. Each field shows how sure the model is.
 
-import { useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
-import { ApiError } from '@/lib/browser-api';
+import { toDecimal, toMinor } from '@selly/money';
+import { useEffect, useState } from 'react';
 import { useT } from '../../lang';
-import { errorText, newKey, uploadImages, useDashboard, useResource } from '../data';
-import { fmtAgo, fmtXof, formatOptions } from '../format';
-import { Camera, Check, CircleCheck, ImagePlus, TriangleAlert, X } from '../icons';
+import { useDashboard, useResource } from '../data';
+import { fmtAgo, fmtMoney, formatOptions } from '../format';
+import { Check, ImagePlus, TriangleAlert, X } from '../icons';
 import type { Draft, Page } from '../types';
-import { Badge, Empty, Failed, Loading, PageTitle } from '../ui';
+import { Badge } from '../ui';
 
 /** Failed photo drafts the vendor has already been told about (localStorage, this device). */
 const SEEN_FAILURES = 'selly-seen-draft-failures';
@@ -38,7 +37,7 @@ const FROM: Record<string, [string, string]> = {
 };
 
 /**
- * Drafts still to check, at the top of the catalogue. Drafts made with Selly are confirmed in the conversation;
+ * Drafts still to check, at the top of the catalog. Drafts made with Selly are confirmed in the conversation;
  * these are the others (or ones left there), and failed photos of the last day. Nothing shows when all is checked.
  */
 export function PendingDrafts() {
@@ -62,8 +61,8 @@ export function PendingDrafts() {
   if (toCheck.length === 0 && reading === 0 && recentFailures.length === 0) return null;
 
   return (
-    <section id="brouillons" className="pending-drafts" aria-labelledby="brouillons-title">
-      <h2 id="brouillons-title" className="panel-title">
+    <section id="drafts" className="pending-drafts" aria-labelledby="drafts-title">
+      <h2 id="drafts-title" className="panel-title">
         {t('Brouillons photo à vérifier', 'Photo drafts to check')}
       </h2>
       <p className="form-hint">
@@ -74,8 +73,11 @@ export function PendingDrafts() {
       </p>
       {reading > 0 && (
         <div className="draft-note" role="status">
-          <b>{t('Lecture en cours…', 'Reading…')}</b> {reading} photo{reading > 1 ? 's' : ''}{' '}
-          {t('en cours d’analyse.', 'being read.')}
+          <b>{t('Lecture en cours…', 'Reading…')}</b>{' '}
+          {t(
+            `${reading} photo${reading > 1 ? 's' : ''} en cours d’analyse.`,
+            `${reading} photo${reading > 1 ? 's' : ''} being read.`,
+          )}
         </div>
       )}
       {recentFailures.length > 0 && (
@@ -108,6 +110,16 @@ export function PendingDrafts() {
   );
 }
 
+/** "12.50" in a currency to minor units, or null when it is not a positive amount that currency can hold. */
+function parsePrice(input: string, currency: string): number | null {
+  try {
+    const minor = toMinor(input.trim().replace(',', '.'), currency);
+    return minor > 0 ? minor : null;
+  } catch {
+    return null;
+  }
+}
+
 function confidenceTone(c: number | undefined) {
   if (c === undefined) return 'muted' as const;
   return c >= 0.8 ? ('paid' as const) : c >= 0.6 ? ('pending' as const) : ('alert' as const);
@@ -118,21 +130,26 @@ function DraftCard({ draft: d }: { draft: Draft }) {
   const t = useT();
   const x = d.extracted ?? {};
   const [title, setTitle] = useState(x.title?.value ?? '');
-  const [price, setPrice] = useState(x.price?.value.amount ? String(x.price.value.amount) : '');
+  const { vendor } = useDashboard();
+  const currency = x.price?.value.currency ?? vendor?.currency ?? 'USD';
+  const [price, setPrice] = useState(
+    x.price?.value.amount ? toDecimal(x.price.value.amount, currency) : '',
+  );
   const [category, setCategory] = useState(x.category?.value ?? '');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [target, setTarget] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const variants = x.variants ?? [];
   const open = d.questions.filter((q) => !answers[q.id]);
+  const minor = parsePrice(price, currency);
 
   async function confirm() {
     setBusy(true);
     const edits: Record<string, unknown> = {};
     if (title !== (x.title?.value ?? '')) edits.title = title;
     if (category !== (x.category?.value ?? '')) edits.category = category || null;
-    if (price && Number(price) !== x.price?.value.amount)
-      edits.price = { amount: Number(price), currency: 'XOF' };
+    if (minor !== null && minor !== x.price?.value.amount)
+      edits.price = { amount: minor, currency };
     try {
       await mutate(
         `/inventory/drafts/${d.id}/confirm`,
@@ -147,7 +164,7 @@ function DraftCard({ draft: d }: { draft: Draft }) {
         },
         target
           ? t('Stock ajouté au produit existant.', 'Stock added to the existing product.')
-          : t(`${title} ajouté au catalogue.`, `${title} added to the catalogue.`),
+          : t(`${title} ajouté au catalogue.`, `${title} added to the catalog.`),
       );
     } catch {
       setBusy(false);
@@ -177,17 +194,17 @@ function DraftCard({ draft: d }: { draft: Draft }) {
         </Field>
         <>
           <Field
-            label={t('Prix (FCFA)', 'Price (FCFA)')}
+            label={`${t('Prix', 'Price')} (${currency})`}
             from={x.price?.from}
             confidence={x.price?.confidence}
           >
             <input
               className="form-control"
-              type="number"
-              inputMode="numeric"
-              min="1"
+              type="text"
+              inputMode="decimal"
               value={price}
               onChange={(e) => setPrice(e.target.value)}
+              aria-invalid={price.trim() !== '' && minor === null}
             />
           </Field>
           <Field
@@ -231,7 +248,7 @@ function DraftCard({ draft: d }: { draft: Draft }) {
         {d.matches.length > 0 && (
           <div style={{ marginTop: 14 }}>
             <label className="form-label" style={{ margin: '0 0 2px' }} htmlFor={`target-${d.id}`}>
-              {t('Déjà au catalogue ?', 'Already in the catalogue?')}
+              {t('Déjà au catalogue ?', 'Already in the catalog?')}
             </label>
             <select
               id={`target-${d.id}`}
@@ -254,13 +271,19 @@ function DraftCard({ draft: d }: { draft: Draft }) {
           </div>
         )}
         <div className="product-meta">
-          <span>{price ? fmtXof(Number(price)) : t('Prix à indiquer', 'Price to set')}</span>
+          <span>
+            {minor !== null
+              ? fmtMoney({ amount: minor, currency })
+              : t('Prix à indiquer', 'Price to set')}
+          </span>
         </div>
         <div className="draft-actions">
           <button
             type="button"
             className="button primary small"
-            disabled={busy || open.length > 0 || title.trim().length < 2 || (!target && !price)}
+            disabled={
+              busy || open.length > 0 || title.trim().length < 2 || (!target && minor === null)
+            }
             title={
               open.length
                 ? t('Répondez d’abord aux questions', 'Answer the questions first')

@@ -34,29 +34,33 @@ const schema = z.object({
   S3_ACCESS_KEY_ID: z.string().default(''),
   S3_SECRET_ACCESS_KEY: z.string().default(''),
   DATABASE_URL: z.string().default('postgres://selly:selly@localhost:5432/selly'),
-  // 'fake' simulates invoices in memory (development only). 'nwc' creates them on each vendor's own wallet.
-  INVOICE_PROVIDER: z.enum(['fake', 'nwc']).default('fake'),
-  // Invoices from wallets must be for this network (architecture.md section 3.6).
-  LIGHTNING_NETWORK: z.enum(['mainnet', 'testnet', 'signet', 'regtest']).default('mainnet'),
-  // ws:// relays in NWC URIs. Local tests only: real wallets use wss://.
-  NWC_ALLOW_INSECURE_RELAYS: flag,
-  // Tests only: Lightning Address servers over http:// on private addresses.
-  LNURL_ALLOW_INSECURE: flag,
-  // Fallback for subscription invoices when the platform NWC wallet does not answer (LUD-21 required).
-  PLATFORM_LUD16: z.string().default(''),
-  // Relays where wallets announce a pairing (nostr+walletauth links), comma separated.
-  NWC_PAIRING_RELAYS: z.string().default('wss://relay.getalby.com/v1'),
-  // At most 2 requests per second per wallet (architecture.md section 7.3).
-  NWC_MIN_INTERVAL_MS: z.coerce.number().int().min(0).default(500),
-  NWC_MAKE_INVOICE_TIMEOUT_MS: z.coerce.number().int().default(10_000),
-  NWC_LOOKUP_TIMEOUT_MS: z.coerce.number().int().default(8_000),
-  NWC_GET_INFO_TIMEOUT_MS: z.coerce.number().int().default(8_000),
+  // 'fake' simulates Stripe in memory (development and tests, no network). 'stripe' uses Stripe Checkout and Connect.
+  PAYMENT_PROVIDER: z.enum(['fake', 'stripe']).default('fake'),
+  STRIPE_SECRET_KEY: z.string().default(''),
+  // Used by core only to create Connect account tokens (live mode refuses tokens made with the secret key).
+  STRIPE_PUBLISHABLE_KEY: z.string().default(''),
+  STRIPE_WEBHOOK_SECRET: z.string().default(''),
+  // Signing secret of the endpoint for connected accounts' events (v1 account.updated, scope "Connected accounts").
+  // Optional: without it, payout status still refreshes when the vendor returns from Stripe and when the dashboard
+  // asks. v2 account events (scope "Your account") can go to the main endpoint or to this one.
+  STRIPE_CONNECT_WEBHOOK_SECRET: z.string().default(''),
+  // The platform's share of each order, in basis points (100 = 1 %). Stripe Connect application fee.
+  PLATFORM_FEE_BPS: z.coerce.number().int().min(0).max(3000).default(0),
+  // ISO 4217 currency of Selly's own subscription plans.
+  PLATFORM_CURRENCY: z
+    .string()
+    .regex(/^[A-Z]{3}$/)
+    .default('USD'),
+  // Country of a new Stripe Express account when the vendor does not pick one (ISO 3166-1 alpha-2).
+  STRIPE_CONNECT_COUNTRY_DEFAULT: z
+    .string()
+    .regex(/^[A-Z]{2}$/)
+    .default('US'),
   RECONCILE_INTERVAL_MS: z.coerce.number().int().default(5000),
   // Looks up invoices that expired in the last 24 hours, for late payments. 0 turns it off.
   LATE_PAYMENT_INTERVAL_MS: z.coerce.number().int().min(0).default(600_000),
   // Grace, suspension, booked plans and renewal reminders (architecture.md section 4.4). 0 turns the job off.
   SUBSCRIPTION_JOB_INTERVAL_MS: z.coerce.number().int().min(0).default(300_000),
-  RATE_SOURCES: z.string().default('kraken,coinbase'),
   SERVICE_TOKEN_AGENT: z.string().min(8).default(DEV_SERVICE_TOKEN_DEFAULT),
   // More service tokens with fewer scopes, as JSON (scopes.ts): [{"name":"ops","token":"...","scopes":["orders:read"]}].
   SERVICE_TOKENS: z.string().default(''),
@@ -73,19 +77,18 @@ const schema = z.object({
   VAPID_PUBLIC_KEY: z.string().default(''),
   VAPID_PRIVATE_KEY: z.string().default(''),
   VAPID_SUBJECT: z.string().default('mailto:support@selly.example'),
-  // Nostr direct-message alerts (NIP-17) are sent from this key (64 hex), to these relays.
-  SECRETS_PLATFORM_NOSTR_KEY: z.string().default(''),
-  // Alerts by email (modules/events/email.ts): none, log (development: printed, not sent) or resend.
+  // Email (modules/events/email.ts): password resets, alert address codes and alerts. none, log (development:\n  // printed, not sent) or resend.
   EMAIL_PROVIDER: z.enum(['none', 'log', 'resend']).default('none'),
   RESEND_API_KEY: z.string().default(''),
-  EMAIL_FROM: z.string().default('Selly <alertes@selly.app>'),
-  NOSTR_DM_RELAYS: z.string().default('wss://relay.damus.io,wss://nos.lol,wss://relay.primal.net'),
+  EMAIL_FROM: z.string().default('Selly <no-reply@selly.app>'),
   // How often the alert worker runs. 0 turns it off.
   ALERTS_INTERVAL_MS: z.coerce.number().int().min(0).default(5_000),
   // Migrations ship with the image at /app/migrations (see apps/core/Dockerfile). In a checkout they live in packages/db.
   MIGRATIONS_DIR: z.string().default(path.resolve(process.cwd(), '../../packages/db/migrations')),
   MIGRATE_ON_START: flag,
   SEED_DEMO: flag,
+  // The local Docker stack runs NODE_ENV=production with development values on purpose, and says so with this.
+  ALLOW_DEV_SECRETS: flag,
 });
 
 export type Config = z.infer<typeof schema>;
@@ -97,7 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = schema.parse(env);
   // A production process must not run on the dev token that ships in this repository. The local Docker stack runs
   // NODE_ENV=production with dev values on purpose, and says so with ALLOW_DEV_SECRETS=true.
-  if (config.NODE_ENV === 'production' && env.ALLOW_DEV_SECRETS !== 'true') {
+  if (config.NODE_ENV === 'production' && !config.ALLOW_DEV_SECRETS) {
     const weak = (name: 'SERVICE_TOKEN_AGENT' | 'EVENTS_HMAC_SECRET', dev: string) =>
       !env[name] || config[name] === dev || config[name].length < 32;
     for (const [name, dev] of [
@@ -111,6 +114,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         );
       }
     }
+  }
+  if (config.PAYMENT_PROVIDER === 'stripe') {
+    const missing = (['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'] as const).filter(
+      (k) => !config[k],
+    );
+    if (missing.length > 0)
+      throw new Error(`PAYMENT_PROVIDER=stripe needs ${missing.join(' and ')}.`);
+  } else if (config.NODE_ENV === 'production' && !config.ALLOW_DEV_SECRETS) {
+    throw new Error(
+      'PAYMENT_PROVIDER=fake simulates payments and must not run in production ' +
+        '(set ALLOW_DEV_SECRETS=true only for a local stack).',
+    );
   }
   if (config.NODE_ENV === 'production' && config.SERVICE_TOKENS.trim()) {
     const extra = JSON.parse(config.SERVICE_TOKENS) as { name?: string; token?: string }[];

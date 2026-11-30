@@ -1,38 +1,35 @@
-// The demo shop (/app?demo): the draft's data in core's shapes, answered in memory, so the dashboard can be
-// shown without a session or a running core. Writes change this memory only, for this tab.
+// The demo shop (/app?demo): a small apparel and home goods shop in core's shapes, answered in memory, so the
+// dashboard can be shown without a session or a running core. Writes change this memory only, for this tab.
 
 import { ApiError } from '@/lib/browser-api';
-import type { PlansResponse } from '@/lib/vendor-types';
+import type { PayoutsStatus, PlansResponse } from '@/lib/vendor-types';
 import type {
-  BtcXofRate,
   Category,
   ChatMessage,
   ConversationSummary,
   DashboardMetrics,
   DashboardPeriod,
   Draft,
-  SubscriptionInvoice,
+  SubscriptionPayment,
   SubscriptionView,
   Vendor,
   VendorOrder,
   VendorProduct,
-  Wallet,
 } from './types';
 
 const DAY = 86_400_000;
-const XOF_PER_SAT = 0.5904;
 const now = () => new Date();
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-const xof = (amount: number) => ({ amount, currency: 'XOF' as const });
-const sats = (n: number) => Math.round(n / XOF_PER_SAT);
+/** US dollars, in cents: usd(2400) is $24.00. */
+const usd = (amount: number) => ({ amount, currency: 'USD' });
 let seq = 100;
 const id = (p: string) => `${p}-${(seq++).toString(16).padStart(4, '0')}-demo`;
 
 const categories: Category[] = [
-  { id: 'cat-maro', name: 'Maroquinerie', slug: 'maroquinerie', position: 0 },
-  { id: 'cat-chau', name: 'Chaussures', slug: 'chaussures', position: 1 },
-  { id: 'cat-pap', name: 'Prêt-à-porter', slug: 'pret-a-porter', position: 2 },
-  { id: 'cat-acc', name: 'Accessoires', slug: 'accessoires', position: 3 },
+  { id: 'cat-bags', name: 'Bags', slug: 'bags', position: 0 },
+  { id: 'cat-apparel', name: 'Apparel', slug: 'apparel', position: 1 },
+  { id: 'cat-home', name: 'Home', slug: 'home', position: 2 },
+  { id: 'cat-acc', name: 'Accessories', slug: 'accessories', position: 3 },
 ];
 
 function product(
@@ -46,7 +43,7 @@ function product(
     title,
     description: '',
     category_id,
-    price: xof(price),
+    price: usd(price),
     status: 'active',
     images: [],
     variants: variants.map(([options, on_hand, reserved]) => ({
@@ -64,19 +61,20 @@ function product(
 }
 
 const products: VendorProduct[] = [
-  product('Sac Niani', 'cat-maro', 28500, [[{ color: 'cognac' }, 10, 2]]),
-  product('Sandales Téranga', 'cat-chau', 18500, [
-    [{ size: '41' }, 6, 1],
-    [{ size: '42' }, 9, 2],
+  product('Linen Tote Bag', 'cat-bags', 2400, [[{ color: 'natural' }, 10, 2]]),
+  product('Merino Crew Sweater', 'cat-apparel', 8900, [
+    [{ size: 'S' }, 6, 1],
+    [{ size: 'M' }, 9, 2],
+    [{ size: 'L' }, 4, 0],
   ]),
-  product('Ensemble Saly', 'cat-pap', 32000, [
-    [{ size: 'M' }, 3, 1],
-    [{ size: 'L' }, 2, 0],
+  product('Waffle Bath Towel Set', 'cat-home', 3800, [
+    [{ color: 'sand' }, 3, 1],
+    [{ color: 'slate' }, 2, 0],
   ]),
-  product('Pochette Baobab', 'cat-acc', 12500, [[{}, 7, 0]]),
-  product('Foulard Thiès', 'cat-acc', 9000, [[{}, 15, 0]]),
+  product('Soy Candle, Cedar', 'cat-home', 1800, [[{}, 7, 0]]),
+  product('Canvas Cap', 'cat-acc', 2200, [[{}, 15, 0]]),
 ];
-const [sac, sandales, ensemble, pochette] = products as [
+const [tote, sweater, towels, candle] = products as [
   VendorProduct,
   VendorProduct,
   VendorProduct,
@@ -86,7 +84,7 @@ const [sac, sandales, ensemble, pochette] = products as [
 function order(
   number: string,
   name: string,
-  phone: string,
+  email: string,
   p: VendorProduct,
   options: Record<string, string>,
   status: VendorOrder['status'],
@@ -101,16 +99,15 @@ function order(
     status,
     attention: null,
     channel: 'web',
-    customer: { display_name: name, phone_e164: phone },
+    customer: { display_name: name, phone_e164: null, email },
     items: [{ title: p.title, options, quantity: 1, unit_price: p.price }],
-    subtotal: xof(total),
-    delivery_fee: xof(0),
-    discount: xof(0),
-    total: xof(total),
-    total_sat: sats(total),
+    subtotal: usd(total),
+    delivery_fee: usd(0),
+    discount: usd(0),
+    total: usd(total),
     delivery: { method: 'delivery', zone_id: null, address_text: address, note: null },
     conversation_id: null,
-    expires_at: new Date(Date.parse(created) + 20 * 60_000).toISOString(),
+    expires_at: new Date(Date.parse(created) + 30 * 60_000).toISOString(),
     paid_at:
       status === 'pending_payment'
         ? null
@@ -125,43 +122,43 @@ function order(
 const orders: VendorOrder[] = [
   order(
     'K7Q2',
-    'Aminata Fall',
-    '+221771234567',
-    sac,
-    { color: 'cognac' },
+    'Emma Carter',
+    'emma.carter@example.com',
+    tote,
+    { color: 'natural' },
     'pending_payment',
     4 * 60_000,
-    'Dakar, Plateau',
+    '214 Alder Street, Portland, OR',
   ),
   order(
     'H3M9',
-    'Moussa Diop',
-    '+221769876543',
-    sandales,
-    { size: '42' },
+    'Liam Nguyen',
+    'liam.nguyen@example.com',
+    sweater,
+    { size: 'M' },
     'paid',
     70 * 60_000,
-    'Médina, rue 11',
+    '58 Harbor Road, Boston, MA',
   ),
   order(
     'B8D4',
-    'Fatou Ndiaye',
-    '+221705551212',
-    ensemble,
-    { size: 'M' },
+    'Olivia Brooks',
+    'olivia.brooks@example.com',
+    towels,
+    { color: 'sand' },
     'paid',
     26 * 3600_000,
-    'Almadies',
+    '9 Elm Court, Austin, TX',
   ),
   order(
     'T2W6',
-    'Ibrahima Sarr',
-    '+221781112233',
-    pochette,
+    'Noah Patel',
+    'noah.patel@example.com',
+    candle,
     {},
     'fulfilled',
     30 * 3600_000,
-    'Parcelles Assainies',
+    '1402 Lake View Drive, Chicago, IL',
   ),
 ];
 
@@ -177,7 +174,7 @@ function conversation(
     id: id('msg'),
     conversation_id: cid,
     author,
-    author_label: author === 'vendor' ? 'Aïssatou' : null,
+    author_label: author === 'vendor' ? 'Jordan' : null,
     kind: 'text',
     text,
     cards: [],
@@ -201,20 +198,24 @@ function conversation(
     messages,
   });
 }
-conversation('Aminata Fall', 'human', 1, [
-  ['customer', 'Bonjour, le sac Niani est toujours disponible ?', 5],
-  ['agent', 'Bonjour Aminata ! Oui, il en reste 8. Le sac Niani est à 28 500 FCFA.', 4],
-  ['customer', 'Je peux le récupérer demain à la boutique ?', 2],
-  ['system', 'L’assistant a passé la main au vendeur.', 2],
+conversation('Emma Carter', 'human', 1, [
+  ['customer', 'Hi, is the linen tote still available?', 5],
+  ['agent', 'Hi Emma! Yes, 8 are left. The Linen Tote Bag is $24.00.', 4],
+  ['customer', 'Can I pick it up tomorrow at the studio?', 2],
+  ['system', 'The assistant handed the conversation over to the vendor.', 2],
 ]);
-conversation('Moussa Diop', 'bot', 0, [
-  ['customer', 'Les sandales existent en 42 ?', 75],
-  ['agent', 'Oui, la pointure 42 est disponible à 18 500 FCFA.', 74],
-  ['customer', 'Merci, paiement envoyé.', 69],
+conversation('Liam Nguyen', 'bot', 0, [
+  ['customer', 'Do you have the merino sweater in medium?', 75],
+  ['agent', 'Yes, size M is in stock at $89.00.', 74],
+  ['customer', 'Great, just paid.', 69],
 ]);
-conversation('Khady Ba', 'bot', 0, [
-  ['customer', 'Vous livrez aux Parcelles ?', 22 * 60],
-  ['agent', 'Oui, la livraison aux Parcelles coûte 1 500 FCFA, sous 24 h.', 22 * 60 - 1],
+conversation('Sofia Reyes', 'bot', 0, [
+  ['customer', 'Do you ship to Canada?', 22 * 60],
+  [
+    'agent',
+    'For now we ship within the US only. Standard delivery takes 3 to 5 business days.',
+    22 * 60 - 1,
+  ],
 ]);
 
 const drafts: Draft[] = [
@@ -222,24 +223,24 @@ const drafts: Draft[] = [
     id: id('draft'),
     status: 'needs_review',
     source: 'dashboard',
-    image_keys: ['demo/baskets.jpg'],
-    input_text: 'Baskets en cuir écru à 24 000, du 40 au 44',
+    image_keys: ['demo/mugs.jpg'],
+    input_text: 'Stoneware mug set, 32 dollars, speckled white and charcoal',
     extracted: {
-      title: { value: 'Baskets en cuir écru', confidence: 0.88, from: 'image' },
+      title: { value: 'Stoneware Mug Set', confidence: 0.88, from: 'image' },
       description: {
-        value: 'Baskets basses en cuir, semelle claire.',
+        value: 'Set of two hand-glazed stoneware mugs.',
         confidence: 0.7,
         from: 'image',
       },
-      category: { value: 'Chaussures', confidence: 0.92, from: 'image' },
-      price: { value: xof(24000), confidence: 0.98, from: 'text' },
-      variants: ['40', '41', '42', '43', '44'].map((size) => ({ options: { size } })),
+      category: { value: 'Home', confidence: 0.92, from: 'image' },
+      price: { value: usd(3200), confidence: 0.98, from: 'text' },
+      variants: ['speckled white', 'charcoal'].map((color) => ({ options: { color } })),
     },
     questions: [
       {
         id: 'stock_split',
-        text: 'Combien de paires par pointure ?',
-        choices: ['1 par pointure', '2 par pointure', '5 au total'],
+        text: 'How many sets of each color?',
+        choices: ['1 of each', '2 of each', '5 in total'],
       },
     ],
     matches: [],
@@ -250,71 +251,50 @@ const drafts: Draft[] = [
     id: id('draft'),
     status: 'needs_review',
     source: 'assistant',
-    image_keys: ['demo/sac.jpg'],
+    image_keys: ['demo/bag.jpg'],
     input_text: null,
     extracted: {
-      title: { value: 'Sac bandoulière tissé', confidence: 0.64, from: 'image' },
-      category: { value: 'Maroquinerie', confidence: 0.8, from: 'image' },
-      price: { value: xof(19500), confidence: 0.55, from: 'price_tag' },
+      title: { value: 'Woven Crossbody Bag', confidence: 0.64, from: 'image' },
+      category: { value: 'Bags', confidence: 0.8, from: 'image' },
+      price: { value: usd(4500), confidence: 0.55, from: 'price_tag' },
       variants: [{ options: {}, on_hand: 3 }],
     },
     questions: [],
-    matches: [{ product_id: sac.id, title: sac.title, similarity: 0.42 }],
+    matches: [{ product_id: tote.id, title: tote.title, similarity: 0.42 }],
     created_at: ago(28 * 3600_000),
     confirmed_at: null,
   },
 ];
 
-let wallet: Wallet | null = {
-  kind: 'nwc',
+let payouts: PayoutsStatus = {
   status: 'active',
-  methods: ['make_invoice', 'lookup_invoice', 'get_info', 'get_balance'],
-  notifications: true,
-  receive_only: true,
-  relays: ['wss://relay.example'],
-  lud16: null,
-  balance_sat: 186240,
-  checked_at: ago(4 * 60_000),
-  last_error: null,
+  charges_enabled: true,
+  payouts_enabled: true,
+  requirements_due: [],
 };
 
 const plans: PlansResponse = {
   data: (
     [
-      ['starter', 'Starter', 5000, 30, 300, 10],
-      ['pro', 'Pro', 15000, 200, 1500, 100],
-      ['business', 'Business', 40000, 1000, 6000, 500],
+      ['starter', 'Starter', 900, 30, 300, 10],
+      ['pro', 'Pro', 2900, 200, 1500, 100],
+      ['business', 'Business', 7900, 1000, 6000, 500],
     ] as const
   ).map(([pid, name, monthly, products, turns, drafts]) => ({
     id: pid,
     name,
-    monthly_price_sat: monthly,
+    monthly_price: usd(monthly),
     periods: [
-      {
-        months: 1 as const,
-        price_sat: monthly,
-        discount_pct: 0,
-        indicative_xof: Math.round(monthly * XOF_PER_SAT),
-      },
-      {
-        months: 3 as const,
-        price_sat: monthly * 3 * 0.95,
-        discount_pct: 5,
-        indicative_xof: Math.round(monthly * 3 * 0.95 * XOF_PER_SAT),
-      },
-      {
-        months: 12 as const,
-        price_sat: monthly * 10,
-        discount_pct: 17,
-        indicative_xof: Math.round(monthly * 10 * XOF_PER_SAT),
-      },
+      { months: 1 as const, price: usd(monthly), discount_pct: 0 },
+      { months: 3 as const, price: usd(Math.round((monthly * 3 * 95) / 100)), discount_pct: 5 },
+      { months: 12 as const, price: usd(monthly * 10), discount_pct: 17 },
     ],
     limits: {
       products,
       agent_turns_per_month: turns,
       drafts_per_month: drafts,
       voice_notes: pid !== 'starter',
-      nostr_dm_alerts: pid !== 'starter',
+      email_alerts: pid !== 'starter',
       powered_by_badge: pid === 'starter',
       embed_widget: pid === 'business',
       support:
@@ -323,54 +303,52 @@ const plans: PlansResponse = {
   })),
   trial: { plan_id: 'pro', days: 14 },
   grace_days: 7,
-  rate: {
-    xof_per_btc: Math.round(XOF_PER_SAT * 1e8),
-    source: 'demo',
-    quoted_at: new Date().toISOString(),
-  },
 };
 
-const invoices: SubscriptionInvoice[] = [];
+const payments: SubscriptionPayment[] = [];
 const assistant: ChatMessage[] = [];
 const sessions = [
   {
     id: 'sess-1',
-    device_label: 'Chrome sur Android',
+    device_label: 'Chrome on Android',
     created_at: ago(9 * DAY),
     last_seen_at: ago(60_000),
     current: true,
   },
   {
     id: 'sess-2',
-    device_label: 'Safari sur Mac',
+    device_label: 'Safari on Mac',
     created_at: ago(20 * DAY),
     last_seen_at: ago(3 * DAY),
     current: false,
   },
 ];
 
-/** What the demo vendor changed in Réglages, merged over the defaults (settings one level deep, like core). */
+/** What the demo vendor changed in Settings, merged over the defaults (settings one level deep, like core). */
 let vendorPatch: {
   display_name?: string;
-  contact_whatsapp_e164?: string | null;
+  contact_phone_e164?: string | null;
+  locale?: string;
   settings?: Record<string, unknown>;
 } = {};
 
 function vendor(): Vendor {
+  const active = payouts.status === 'active';
   const base: Vendor = {
     id: 'vendor-demo',
-    display_name: 'Atelier Niani',
-    slug: 'atelier-niani',
-    contact_whatsapp_e164: '+221771234567',
-    locale: 'fr',
+    display_name: 'Maple & Thread',
+    slug: 'maple-and-thread',
+    contact_phone_e164: '+14155550123',
+    currency: 'USD',
+    currency_locked: true,
+    locale: 'en-US',
     status: 'active',
-    store_url: 'https://selly.sn/s/atelier-niani',
-    live: wallet !== null,
-    accepting_orders: wallet !== null,
-    live_blockers: wallet ? [] : ['wallet_missing'],
+    store_url: 'https://selly.app/s/maple-and-thread',
+    live: true,
+    accepting_orders: active,
+    live_blockers: active ? [] : ['payouts_missing'],
     created_at: ago(40 * DAY),
     settings: {
-      pricing_currency: 'XOF',
       agent: { enabled: true, tone: 'friendly' },
       alerts: { web_push: true },
     },
@@ -378,8 +356,9 @@ function vendor(): Vendor {
   return {
     ...base,
     ...(vendorPatch.display_name ? { display_name: vendorPatch.display_name } : {}),
-    ...(vendorPatch.contact_whatsapp_e164 !== undefined
-      ? { contact_whatsapp_e164: vendorPatch.contact_whatsapp_e164 }
+    ...(vendorPatch.locale ? { locale: vendorPatch.locale } : {}),
+    ...(vendorPatch.contact_phone_e164 !== undefined
+      ? { contact_phone_e164: vendorPatch.contact_phone_e164 }
       : {}),
     settings: { ...base.settings, ...(vendorPatch.settings as Partial<Vendor['settings']>) },
   };
@@ -408,7 +387,7 @@ function subscription(): SubscriptionView {
   };
 }
 
-/** A smooth, plausible week of sales ending today, plus what was paid in the demo. */
+/** A smooth, plausible week of sales ending today. Amounts are cents. */
 function metrics(period: DashboardPeriod): DashboardMetrics {
   const today = new Date(Date.UTC(now().getUTCFullYear(), now().getUTCMonth(), now().getUTCDate()));
   const series: DashboardMetrics['series'] = [];
@@ -418,7 +397,7 @@ function metrics(period: DashboardPeriod): DashboardMetrics {
       series.push({
         date: new Date(Date.UTC(today.getUTCFullYear(), m, 1)).toISOString().slice(0, 10),
         orders,
-        revenue_xof: orders * 19_500,
+        revenue: orders * 4_200,
       });
     }
   } else {
@@ -430,11 +409,11 @@ function metrics(period: DashboardPeriod): DashboardMetrics {
       series.push({
         date: d.toISOString().slice(0, 10),
         orders,
-        revenue_xof: orders * 17_250 + (i % 3) * 3500,
+        revenue: orders * 3_850 + (i % 3) * 700,
       });
     }
   }
-  const revenue = series.reduce((n, s) => n + s.revenue_xof, 0);
+  const revenue = series.reduce((n, s) => n + s.revenue, 0);
   return {
     period,
     orders: {
@@ -444,8 +423,8 @@ function metrics(period: DashboardPeriod): DashboardMetrics {
       pending: orders.filter((o) => o.status === 'pending_payment').length,
       expired: 1,
     },
-    revenue: { xof: revenue, sat: sats(revenue) },
-    revenue_previous: { xof: Math.round(revenue / 1.124), sat: sats(Math.round(revenue / 1.124)) },
+    revenue: usd(revenue),
+    revenue_previous: usd(Math.round(revenue / 1.124)),
     low_stock: products.flatMap((p) =>
       p.variants
         .filter((v) => v.available <= 3)
@@ -471,7 +450,7 @@ function findVariant(variantId: string) {
     const v = p.variants.find((x) => x.id === variantId);
     if (v) return { p, v };
   }
-  return problem(404, 'NOT_FOUND', 'Variante introuvable.');
+  return problem(404, 'NOT_FOUND', 'Variant not found.');
 }
 
 /** Answers like core, from memory. A short delay keeps loading states honest. */
@@ -491,6 +470,22 @@ export async function demoRequest<T>(
 
   if (method === 'GET') {
     if (p === '/vendors/me') return ok(vendor());
+    if (p === '/auth/me')
+      return ok({
+        session: {
+          id: 'sess-1',
+          created_at: ago(9 * DAY),
+          expires_at: new Date(Date.now() + 20 * DAY).toISOString(),
+          step_up_expires_at: null,
+        },
+        account: { id: 'account-demo', email: 'jordan@maple-and-thread.example' },
+        vendor: {
+          id: 'vendor-demo',
+          display_name: 'Maple & Thread',
+          slug: 'maple-and-thread',
+          status: 'active',
+        },
+      });
     if (p === '/vendors/dashboard/metrics')
       return ok(metrics((q.get('period') as DashboardPeriod) ?? 'today'));
     if (p === '/orders') {
@@ -499,7 +494,7 @@ export async function demoRequest<T>(
     }
     if ((r = m(/^\/orders\/([^/]+)$/))) {
       const o = orders.find((x) => x.id === r?.[1]);
-      return o ? ok(o) : problem(404, 'NOT_FOUND', 'Commande introuvable.');
+      return o ? ok(o) : problem(404, 'NOT_FOUND', 'Order not found.');
     }
     if (p === '/conversations') {
       return ok({
@@ -509,7 +504,7 @@ export async function demoRequest<T>(
     }
     if ((r = m(/^\/conversations\/([^/]+)\/messages$/))) {
       const c = conversations.find((x) => x.id === r?.[1]);
-      if (!c) return problem(404, 'NOT_FOUND', 'Discussion introuvable.');
+      if (!c) return problem(404, 'NOT_FOUND', 'Conversation not found.');
       c.unread_count = 0;
       return ok({ data: c.messages, next_cursor: null });
     }
@@ -527,37 +522,45 @@ export async function demoRequest<T>(
       const status = q.get('status');
       return ok({ data: drafts.filter((d) => !status || d.status === status), next_cursor: null });
     }
-    if (p === '/vendors/me/wallet')
-      return wallet
-        ? ok({ ...wallet, checked_at: ago(60_000) })
-        : problem(404, 'NOT_FOUND', 'Aucun portefeuille.');
+    if (p === '/vendors/me/payouts') return ok(payouts);
     if (p === '/vendors/me/subscription') return ok(subscription());
-    if (p === '/vendors/me/subscription/invoices') return ok({ data: invoices, next_cursor: null });
-    if ((r = m(/^\/vendors\/me\/subscription\/invoices\/([^/]+)$/))) {
-      const inv = invoices.find((x) => x.id === r?.[1]);
-      return inv ? ok(inv) : problem(404, 'NOT_FOUND', 'Facture introuvable.');
-    }
+    if (p === '/vendors/me/subscription/payments') return ok({ data: payments, next_cursor: null });
     if (p === '/plans') return ok(plans);
-    if (p === '/rates/btc-xof')
-      return ok({
-        xof_per_btc: Math.round(XOF_PER_SAT * 1e8),
-        xof_per_sat: XOF_PER_SAT,
-        quoted_at: new Date().toISOString(),
-      } satisfies BtcXofRate);
   }
 
+  if (p === '/vendors/me/payouts/onboarding' && method === 'POST') {
+    payouts = {
+      status: 'active',
+      charges_enabled: true,
+      payouts_enabled: true,
+      requirements_due: [],
+    };
+    return ok({ url: '/app/payouts' });
+  }
+  if (p === '/vendors/me/payouts/dashboard-link' && method === 'POST')
+    return ok({ url: '/app/payouts' });
+  if (p === '/auth/step-up' && method === 'POST')
+    return ok({
+      session: {
+        id: 'sess-1',
+        created_at: ago(9 * DAY),
+        expires_at: new Date(Date.now() + 20 * DAY).toISOString(),
+        step_up_expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+      },
+    });
+  if (p === '/auth/password/change' && method === 'POST') return ok(undefined);
   if ((r = m(/^\/orders\/([^/]+)\/fulfill$/))) {
     const o = orders.find((x) => x.id === r?.[1]);
-    if (!o) return problem(404, 'NOT_FOUND', 'Commande introuvable.');
+    if (!o) return problem(404, 'NOT_FOUND', 'Order not found.');
     if (o.status !== 'paid')
-      return problem(422, 'VALIDATION_FAILED', 'Seule une commande payée peut être expédiée.');
+      return problem(422, 'VALIDATION_FAILED', 'Only a paid order can be shipped.');
     o.status = 'fulfilled';
     o.fulfilled_at = new Date().toISOString();
     return ok(o);
   }
   if ((r = m(/^\/orders\/([^/]+)\/cancel$/))) {
     const o = orders.find((x) => x.id === r?.[1]);
-    if (!o) return problem(404, 'NOT_FOUND', 'Commande introuvable.');
+    if (!o) return problem(404, 'NOT_FOUND', 'Order not found.');
     o.status = 'cancelled';
     o.cancelled_at = new Date().toISOString();
     o.cancel_reason = String(body.reason ?? '');
@@ -565,12 +568,12 @@ export async function demoRequest<T>(
   }
   if ((r = m(/^\/conversations\/([^/]+)\/messages$/))) {
     const c = conversations.find((x) => x.id === r?.[1]);
-    if (!c) return problem(404, 'NOT_FOUND', 'Discussion introuvable.');
+    if (!c) return problem(404, 'NOT_FOUND', 'Conversation not found.');
     const msg: ChatMessage = {
       id: id('msg'),
       conversation_id: c.id,
       author: 'vendor',
-      author_label: 'Aïssatou',
+      author_label: 'Jordan',
       kind: 'text',
       text: String(body.text ?? ''),
       cards: [],
@@ -588,7 +591,7 @@ export async function demoRequest<T>(
   }
   if ((r = m(/^\/conversations\/([^/]+)\/mode$/))) {
     const c = conversations.find((x) => x.id === r?.[1]);
-    if (!c) return problem(404, 'NOT_FOUND', 'Discussion introuvable.');
+    if (!c) return problem(404, 'NOT_FOUND', 'Conversation not found.');
     c.mode = body.mode as ConversationSummary['mode'];
     c.human_until = c.mode === 'human' ? new Date(Date.now() + 30 * 60_000).toISOString() : null;
     return ok({ id: c.id, mode: c.mode, human_until: c.human_until });
@@ -601,7 +604,7 @@ export async function demoRequest<T>(
       return problem(
         422,
         'VALIDATION_FAILED',
-        'Le stock ne peut pas descendre sous les articles réservés.',
+        'Stock cannot go below the items held by pending orders.',
       );
     v.on_hand = next;
     v.available = v.on_hand - v.reserved;
@@ -623,21 +626,21 @@ export async function demoRequest<T>(
   }
   if ((r = m(/^\/inventory\/([^/]+)$/)) && method === 'PATCH') {
     const prod = products.find((x) => x.id === r?.[1]);
-    if (!prod) return problem(404, 'NOT_FOUND', 'Produit introuvable.');
+    if (!prod) return problem(404, 'NOT_FOUND', 'Product not found.');
     Object.assign(prod, body);
     return ok(prod);
   }
   if ((r = m(/^\/inventory\/drafts\/([^/]+)\/(confirm|discard)$/))) {
     const d = drafts.find((x) => x.id === r?.[1]);
-    if (!d) return problem(404, 'NOT_FOUND', 'Brouillon introuvable.');
+    if (!d) return problem(404, 'NOT_FOUND', 'Draft not found.');
     if (r[2] === 'discard') {
       d.status = 'discarded';
       return ok(d);
     }
     const edits = (body.edits ?? {}) as Record<string, unknown>;
-    const title = String(edits.title ?? d.extracted?.title?.value ?? 'Produit');
+    const title = String(edits.title ?? d.extracted?.title?.value ?? 'Product');
     const price =
-      (edits.price as { amount: number } | undefined) ?? d.extracted?.price?.value ?? xof(0);
+      (edits.price as { amount: number } | undefined) ?? d.extracted?.price?.value ?? usd(0);
     const variants =
       (edits.variants as { options: Record<string, string>; stock: number }[] | undefined) ?? [];
     if (body.mode === 'restock' && body.target_product_id) {
@@ -669,57 +672,33 @@ export async function demoRequest<T>(
     return ok(products[0]);
   }
   if (p === '/inventory/restock-ai' || p === '/media/uploads') {
-    return problem(
-      422,
-      'VALIDATION_FAILED',
-      'L’ajout depuis une photo n’est pas disponible en démo.',
-    );
+    return problem(422, 'VALIDATION_FAILED', 'Adding from a photo is not available in the demo.');
   }
-  if (p === '/vendors/me/wallet' && method === 'DELETE') {
-    wallet = null;
-    return ok({});
-  }
-  if (p === '/vendors/me/wallet' && method === 'PUT') {
-    wallet = {
-      ...(wallet ?? ({} as Wallet)),
-      kind: 'nwc',
-      status: 'active',
-      methods: ['make_invoice', 'lookup_invoice', 'get_balance'],
-      notifications: true,
-      receive_only: true,
-      relays: ['wss://relay.example'],
-      lud16: null,
-      balance_sat: 0,
-      checked_at: new Date().toISOString(),
-      last_error: null,
-    };
-    return ok(wallet);
-  }
-  if (p === '/vendors/me/subscription/invoices' && method === 'POST') {
+  if (p === '/vendors/me/subscription/checkout' && method === 'POST') {
     const plan = plans.data.find((x) => x.id === body.plan_id);
     const period = plan?.periods.find((x) => x.months === body.months);
-    if (!plan || !period) return problem(422, 'VALIDATION_FAILED', 'Formule inconnue.');
-    const inv: SubscriptionInvoice = {
-      id: id('inv'),
-      status: 'pending',
+    if (!plan || !period) return problem(422, 'VALIDATION_FAILED', 'Unknown plan.');
+    const payment: SubscriptionPayment = {
+      id: id('pay'),
+      status: 'paid',
       plan_id: plan.id,
       months: period.months,
-      list_price_sat: period.price_sat,
-      credit_sat: 0,
-      amount_sat: period.price_sat,
-      bolt11: 'lnbc-demo-invoice',
-      lightning_uri: 'lightning:lnbc-demo-invoice',
-      description: `Selly ${plan.name} ${period.months} mois`,
-      expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      list_price: period.price,
+      credit: usd(0),
+      amount: period.price,
+      checkout_url: null,
       created_at: new Date().toISOString(),
-      covers: {
-        from: new Date().toISOString(),
-        to: new Date(Date.now() + period.months * 30 * DAY).toISOString(),
-      },
-      settled_at: null,
+      paid_at: new Date().toISOString(),
+      period_start: new Date().toISOString(),
+      period_end: new Date(Date.now() + period.months * 30 * DAY).toISOString(),
     };
-    invoices.unshift(inv);
-    return ok(inv);
+    payments.unshift(payment);
+    return ok({
+      payment_id: payment.id,
+      checkout_url: '/app/billing?checkout=success',
+      amount: period.price.amount,
+      currency: period.price.currency,
+    });
   }
   if (p === '/vendors/me' && method === 'PATCH') {
     const { settings, ...rest } = body as typeof vendorPatch;
@@ -760,22 +739,11 @@ export async function demoRequest<T>(
     const paidCount = orders.filter((o) => o.status === 'paid' || o.status === 'fulfilled').length;
     const reply = say(
       'agent',
-      `En démo, je ne modifie rien. Pour info : ${paidCount} commandes payées et ${products.length} produits au catalogue.`,
+      `In the demo I do not change anything. For your information: ${paidCount} paid orders and ${products.length} products in the catalog.`,
     );
     assistant.push(message, reply);
     return ok({ message, reply });
   }
-  if (p === '/vendors/me/keys')
-    return ok({
-      data: [
-        {
-          pubkey: 'b8bd0c19507e241ba3b4d0aaa58c7bb567e05d8643a90277f0b72ad44f110786',
-          label: 'Téléphone d’Aïssatou',
-          created_at: ago(40 * DAY),
-          last_used_at: ago(2 * 3600_000),
-        },
-      ],
-    });
   if (p === '/auth/sessions' && method === 'GET')
     return ok({
       data: sessions,
@@ -786,5 +754,5 @@ export async function demoRequest<T>(
     return ok({});
   }
   if (p === '/auth/logout') return ok({});
-  return problem(404, 'NOT_FOUND', `Pas de données de démo pour ${method} ${p}.`);
+  return problem(404, 'NOT_FOUND', `No demo data for ${method} ${p}.`);
 }

@@ -1,9 +1,10 @@
 // Read side of the public storefront (architecture.md section 5.2, group A).
 import { core } from '@selly/db';
-import { and, asc, desc, eq, inArray, lt, ne, or, sql } from '@selly/db/orm';
+import { and, asc, desc, eq, inArray, lt, or, sql } from '@selly/db/orm';
 import type { Context } from '../../context';
 import { AppError } from '../../errors';
 import { decodeCursor, encodeCursor, iso, money } from '../../util';
+import { payoutsReady } from '../payouts/service';
 import { currentSubscription, isServing } from '../subscriptions/service';
 
 const { vendors, products, productVariants: pv, productImages, categories } = core;
@@ -11,26 +12,23 @@ const { vendors, products, productVariants: pv, productImages, categories } = co
 export type Vendor = typeof vendors.$inferSelect;
 export type Product = typeof products.$inferSelect;
 export type Variant = typeof pv.$inferSelect;
-type Cur = 'XOF' | 'SAT';
 
 export interface DeliveryZone {
   id: string;
   label: string;
-  fee: { amount: number; currency: Cur };
+  fee: { amount: number; currency: string };
 }
 export interface DeliverySettings {
   zones: DeliveryZone[];
   pickup: { available: boolean; address_text: string | null };
 }
 
-/** The customer-facing parts of vendors.settings. Everything has a safe default. */
-/** Where the vendor wants alerts: Web Push (on by default) and Nostr direct messages (off; Pro and Business). */
+/** Where the vendor wants alerts: Web Push and email (on by default; email alerts need the Pro or Business plan). */
 export function alertSettings(v: Vendor) {
   const raw = (
     v.settings as {
       alerts?: {
         web_push?: boolean;
-        nostr_dm?: { enabled?: boolean; pubkey?: string | null };
         email_enabled?: boolean;
         email?: { address: string; verified_at: string } | null;
         email_pending?: { address: string; expires_at: string } | null;
@@ -39,7 +37,6 @@ export function alertSettings(v: Vendor) {
   ).alerts;
   return {
     web_push: raw?.web_push ?? true,
-    nostr_dm: { enabled: raw?.nostr_dm?.enabled ?? false, pubkey: raw?.nostr_dm?.pubkey ?? null },
     // Only a confirmed address gets alerts; the one waiting for its code is shown so the form can ask for it.
     email: {
       enabled: raw?.email_enabled ?? true,
@@ -49,15 +46,15 @@ export function alertSettings(v: Vendor) {
   };
 }
 
+/** The customer-facing parts of vendors.settings. Everything has a safe default. The currency is vendors.currency. */
 export function vendorSettings(v: Vendor) {
   const s = v.settings as {
-    pricing_currency?: Cur;
     delivery?: Partial<DeliverySettings>;
     hours?: unknown[];
     agent?: {
       enabled?: boolean;
       tone?: 'friendly' | 'formal';
-      languages?: ('fr' | 'wo' | 'en')[];
+      languages?: ('en' | 'fr')[];
       negotiation?: { mode?: 'fixed' | 'allow'; max_discount_pct?: number };
     };
     policies?: { returns?: string; payment?: string };
@@ -76,7 +73,6 @@ export function vendorSettings(v: Vendor) {
     };
   };
   return {
-    pricingCurrency: (s.pricing_currency ?? 'XOF') as Cur,
     delivery: {
       zones: s.delivery?.zones ?? [],
       pickup: s.delivery?.pickup ?? { available: false, address_text: null },
@@ -84,11 +80,11 @@ export function vendorSettings(v: Vendor) {
     hours: s.hours ?? [],
     agentEnabled: s.agent?.enabled ?? true,
     tone: s.agent?.tone ?? 'friendly',
-    // Wolof replies are switched on per vendor only after the evaluation passes (architecture.md section 8.5).
-    languages: s.agent?.languages ?? ['fr'],
+    // The agent replies in the customer's language; this lists the ones the vendor has checked.
+    languages: s.agent?.languages ?? ['en'],
     policies: {
       returns: s.policies?.returns ?? '',
-      payment: s.policies?.payment ?? 'Paiement en bitcoin (Lightning) uniquement.',
+      payment: s.policies?.payment ?? 'Card payments through Stripe Checkout.',
     },
     negotiation: {
       mode: s.agent?.negotiation?.mode ?? 'fixed',
@@ -150,50 +146,28 @@ export async function findVendorById(ctx: Context, id: string): Promise<Vendor> 
 
 export interface StoreState {
   status: 'active' | 'paused';
-  /** Why it is paused: closed (operator, plan suspended or trial over), or not published yet (no wallet). */
-  reason: 'store_paused' | 'wallet_missing' | null;
+  /** Why it is paused: closed by the operator, or the plan is suspended or the trial is over. */
+  reason: 'store_paused' | null;
 }
 
 /**
- * Is the shop published? The vendor must not be suspended by an operator, must have a plan that is trialing, active
- * or in grace (architecture.md section 3.7), and must have linked a wallet: customers pay into it, so a shop without
- * one is not published yet. Its owner still sees it in preview (storefront reads with their session).
+ * Is the shop published? The vendor must not be suspended by an operator and must have a plan that is trialing,
+ * active or in grace (architecture.md section 3.7). Taking orders also needs payouts (payoutsReady), which only
+ * orders check: a shop without them is still shown and answers questions.
  */
 export async function storeState(ctx: Context, v: Vendor): Promise<StoreState> {
   if (v.status !== 'active' || !isServing(await currentSubscription(ctx, v.id)))
     return { status: 'paused', reason: 'store_paused' };
-  if (!(await hasWallet(ctx, v.id))) return { status: 'paused', reason: 'wallet_missing' };
   return { status: 'active', reason: null };
 }
 
 export const storeStatus = async (ctx: Context, v: Vendor) => (await storeState(ctx, v)).status;
 
-/** Has the vendor linked a wallet (active or degraded)? */
-export async function hasWallet(ctx: Context, vendorId: string): Promise<boolean> {
-  const [row] = await ctx.db
-    .select({ id: core.walletConnections.id })
-    .from(core.walletConnections)
-    .where(
-      and(
-        eq(core.walletConnections.owner, 'vendor'),
-        eq(core.walletConnections.vendorId, vendorId),
-        ne(core.walletConnections.status, 'revoked'),
-      ),
-    );
-  return !!row;
-}
-
 /** Refuses an order on a shop that is not published, before any stock is reserved. */
 export async function requireOpen(ctx: Context, v: Vendor) {
   const { reason } = await storeState(ctx, v);
-  if (reason === 'wallet_missing')
-    throw new AppError(
-      'ORDERS_NOT_OPEN',
-      'This shop does not take orders yet: the vendor has not linked a wallet.',
-    );
   if (reason) throw new AppError('STORE_PAUSED', 'This shop is temporarily closed.');
 }
-
 export const availabilityOf = (available: number): 'in_stock' | 'low' | 'out_of_stock' =>
   available <= 0 ? 'out_of_stock' : available <= 3 ? 'low' : 'in_stock';
 
@@ -349,18 +323,17 @@ export async function storeCategories(ctx: Context, vendorId: string) {
 
 export async function storeProfile(ctx: Context, v: Vendor) {
   const s = vendorSettings(v);
-  const { status, reason } = await storeState(ctx, v);
+  const { status } = await storeState(ctx, v);
   const sub = await currentSubscription(ctx, v.id);
   const cats = await storeCategories(ctx, v.id);
+  const payouts = status === 'active' ? await payoutsReady(ctx, v.id) : false;
   return {
     slug: v.slug,
     display_name: v.displayName,
     status,
-    whatsapp_link: v.contactWhatsappE164
-      ? `https://wa.me/${v.contactWhatsappE164.replace('+', '')}`
-      : null,
+    contact_phone_e164: v.contactPhoneE164,
     locale: v.locale,
-    pricing_currency: s.pricingCurrency,
+    currency: v.currency,
     delivery: s.delivery,
     hours: s.hours,
     branding: {
@@ -376,11 +349,12 @@ export async function storeProfile(ctx: Context, v: Vendor) {
       enabled: status === 'active' && s.agentEnabled,
       reason: status !== 'active' ? 'store_paused' : s.agentEnabled ? null : 'vendor_disabled',
     },
-    // wallet_missing: not published yet (the shop page says it opens soon); store_paused: closed.
-    ordering: { enabled: status === 'active', reason },
-    payment_options: ['lightning'] as const,
+    // payouts_missing: the vendor has not finished Stripe onboarding yet, so the shop cannot take orders.
+    ordering: {
+      enabled: status === 'active' && payouts,
+      reason: status !== 'active' ? 'store_paused' : payouts ? null : 'payouts_missing',
+    },
     powered_by_badge: sub?.limits.powered_by_badge ?? true,
   };
 }
-
 export { iso };

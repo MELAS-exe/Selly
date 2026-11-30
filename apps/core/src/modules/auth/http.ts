@@ -37,7 +37,7 @@ export async function currentSession(ctx: Context, req: FastifyRequest): Promise
 export async function requireSession(ctx: Context, req: FastifyRequest): Promise<Session> {
   checkOrigin(ctx, req);
   const s = await currentSession(ctx, req);
-  if (!s) throw new AppError('UNAUTHORIZED', 'Sign in with your Nostr key to continue.');
+  if (!s) throw new AppError('UNAUTHORIZED', 'Sign in to continue.');
   return s;
 }
 
@@ -47,7 +47,8 @@ export async function requireVendor(
   req: FastifyRequest,
 ): Promise<Session & { vendorId: string }> {
   const s = await requireSession(ctx, req);
-  if (!s.vendorId) throw new AppError('NOT_FOUND', 'This key has no shop yet. Call POST /vendors.');
+  if (!s.vendorId)
+    throw new AppError('NOT_FOUND', 'This account has no shop yet. Call POST /api/v1/vendors.');
   return s as Session & { vendorId: string };
 }
 

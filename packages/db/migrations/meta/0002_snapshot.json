@@ -125,14 +125,10 @@
         "categories_vendor_id_vendors_id_fk": {
           "name": "categories_vendor_id_vendors_id_fk",
           "tableFrom": "categories",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -141,10 +137,7 @@
       "uniqueConstraints": {
         "categories_vendor_slug": {
           "name": "categories_vendor_slug",
-          "columns": [
-            "vendor_id",
-            "slug"
-          ],
+          "columns": ["vendor_id", "slug"],
           "nullsNotDistinct": false
         }
       },
@@ -192,28 +185,20 @@
         "customer_identities_vendor_id_vendors_id_fk": {
           "name": "customer_identities_vendor_id_vendors_id_fk",
           "tableFrom": "customer_identities",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "customer_identities_customer_id_customers_id_fk": {
           "name": "customer_identities_customer_id_customers_id_fk",
           "tableFrom": "customer_identities",
-          "columnsFrom": [
-            "customer_id"
-          ],
+          "columnsFrom": ["customer_id"],
           "tableTo": "customers",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -221,11 +206,7 @@
       "compositePrimaryKeys": {
         "customer_identities_vendor_id_channel_external_id_pk": {
           "name": "customer_identities_vendor_id_channel_external_id_pk",
-          "columns": [
-            "vendor_id",
-            "channel",
-            "external_id"
-          ]
+          "columns": ["vendor_id", "channel", "external_id"]
         }
       },
       "uniqueConstraints": {},
@@ -274,14 +255,10 @@
         "customers_vendor_id_vendors_id_fk": {
           "name": "customers_vendor_id_vendors_id_fk",
           "tableFrom": "customers",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -339,10 +316,7 @@
       "compositePrimaryKeys": {
         "idempotency_keys_scope_key_pk": {
           "name": "idempotency_keys_scope_key_pk",
-          "columns": [
-            "scope",
-            "key"
-          ]
+          "columns": ["scope", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -439,14 +413,10 @@
         "inventory_movements_variant_id_product_variants_id_fk": {
           "name": "inventory_movements_variant_id_product_variants_id_fk",
           "tableFrom": "inventory_movements",
-          "columnsFrom": [
-            "variant_id"
-          ],
+          "columnsFrom": ["variant_id"],
           "tableTo": "product_variants",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -516,28 +486,20 @@
         "order_items_order_id_orders_id_fk": {
           "name": "order_items_order_id_orders_id_fk",
           "tableFrom": "order_items",
-          "columnsFrom": [
-            "order_id"
-          ],
+          "columnsFrom": ["order_id"],
           "tableTo": "orders",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "order_items_variant_id_product_variants_id_fk": {
           "name": "order_items_variant_id_product_variants_id_fk",
           "tableFrom": "order_items",
-          "columnsFrom": [
-            "variant_id"
-          ],
+          "columnsFrom": ["variant_id"],
           "tableTo": "product_variants",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -737,28 +699,20 @@
         "orders_vendor_id_vendors_id_fk": {
           "name": "orders_vendor_id_vendors_id_fk",
           "tableFrom": "orders",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "orders_customer_id_customers_id_fk": {
           "name": "orders_customer_id_customers_id_fk",
           "tableFrom": "orders",
-          "columnsFrom": [
-            "customer_id"
-          ],
+          "columnsFrom": ["customer_id"],
           "tableTo": "customers",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -767,17 +721,12 @@
       "uniqueConstraints": {
         "orders_public_token_unique": {
           "name": "orders_public_token_unique",
-          "columns": [
-            "public_token"
-          ],
+          "columns": ["public_token"],
           "nullsNotDistinct": false
         },
         "orders_vendor_number": {
           "name": "orders_vendor_number",
-          "columns": [
-            "vendor_id",
-            "number"
-          ],
+          "columns": ["vendor_id", "number"],
           "nullsNotDistinct": false
         }
       },
@@ -927,14 +876,10 @@
         "password_resets_account_id_vendor_accounts_id_fk": {
           "name": "password_resets_account_id_vendor_accounts_id_fk",
           "tableFrom": "password_resets",
-          "columnsFrom": [
-            "account_id"
-          ],
+          "columnsFrom": ["account_id"],
           "tableTo": "vendor_accounts",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -943,9 +888,7 @@
       "uniqueConstraints": {
         "password_resets_token_hash_unique": {
           "name": "password_resets_token_hash_unique",
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "nullsNotDistinct": false
         }
       },
@@ -1083,28 +1026,20 @@
         "payments_order_id_orders_id_fk": {
           "name": "payments_order_id_orders_id_fk",
           "tableFrom": "payments",
-          "columnsFrom": [
-            "order_id"
-          ],
+          "columnsFrom": ["order_id"],
           "tableTo": "orders",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "payments_vendor_id_vendors_id_fk": {
           "name": "payments_vendor_id_vendors_id_fk",
           "tableFrom": "payments",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -1113,10 +1048,7 @@
       "uniqueConstraints": {
         "payments_provider_session": {
           "name": "payments_provider_session",
-          "columns": [
-            "provider",
-            "provider_session_id"
-          ],
+          "columns": ["provider", "provider_session_id"],
           "nullsNotDistinct": false
         }
       },
@@ -1289,28 +1221,20 @@
         "product_drafts_vendor_id_vendors_id_fk": {
           "name": "product_drafts_vendor_id_vendors_id_fk",
           "tableFrom": "product_drafts",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "product_drafts_target_product_id_products_id_fk": {
           "name": "product_drafts_target_product_id_products_id_fk",
           "tableFrom": "product_drafts",
-          "columnsFrom": [
-            "target_product_id"
-          ],
+          "columnsFrom": ["target_product_id"],
           "tableTo": "products",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -1374,14 +1298,10 @@
         "product_images_product_id_products_id_fk": {
           "name": "product_images_product_id_products_id_fk",
           "tableFrom": "product_images",
-          "columnsFrom": [
-            "product_id"
-          ],
+          "columnsFrom": ["product_id"],
           "tableTo": "products",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -1447,14 +1367,10 @@
         "product_variants_product_id_products_id_fk": {
           "name": "product_variants_product_id_products_id_fk",
           "tableFrom": "product_variants",
-          "columnsFrom": [
-            "product_id"
-          ],
+          "columnsFrom": ["product_id"],
           "tableTo": "products",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -1463,10 +1379,7 @@
       "uniqueConstraints": {
         "variants_unique_options": {
           "name": "variants_unique_options",
-          "columns": [
-            "product_id",
-            "options"
-          ],
+          "columns": ["product_id", "options"],
           "nullsNotDistinct": false
         }
       },
@@ -1649,28 +1562,20 @@
         "products_vendor_id_vendors_id_fk": {
           "name": "products_vendor_id_vendors_id_fk",
           "tableFrom": "products",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "products_category_id_categories_id_fk": {
           "name": "products_category_id_categories_id_fk",
           "tableFrom": "products",
-          "columnsFrom": [
-            "category_id"
-          ],
+          "columnsFrom": ["category_id"],
           "tableTo": "categories",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "set null"
         }
@@ -1679,10 +1584,7 @@
       "uniqueConstraints": {
         "products_vendor_slug": {
           "name": "products_vendor_slug",
-          "columns": [
-            "vendor_id",
-            "slug"
-          ],
+          "columns": ["vendor_id", "slug"],
           "nullsNotDistinct": false
         }
       },
@@ -1784,14 +1686,10 @@
         "push_subscriptions_vendor_id_vendors_id_fk": {
           "name": "push_subscriptions_vendor_id_vendors_id_fk",
           "tableFrom": "push_subscriptions",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -1800,9 +1698,7 @@
       "uniqueConstraints": {
         "push_subscriptions_endpoint_unique": {
           "name": "push_subscriptions_endpoint_unique",
-          "columns": [
-            "endpoint"
-          ],
+          "columns": ["endpoint"],
           "nullsNotDistinct": false
         }
       },
@@ -1880,14 +1776,10 @@
         "stripe_accounts_vendor_id_vendors_id_fk": {
           "name": "stripe_accounts_vendor_id_vendors_id_fk",
           "tableFrom": "stripe_accounts",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -1896,16 +1788,12 @@
       "uniqueConstraints": {
         "stripe_accounts_vendor_id_unique": {
           "name": "stripe_accounts_vendor_id_unique",
-          "columns": [
-            "vendor_id"
-          ],
+          "columns": ["vendor_id"],
           "nullsNotDistinct": false
         },
         "stripe_accounts_stripe_account_id_unique": {
           "name": "stripe_accounts_stripe_account_id_unique",
-          "columns": [
-            "stripe_account_id"
-          ],
+          "columns": ["stripe_account_id"],
           "nullsNotDistinct": false
         }
       },
@@ -2111,42 +1999,30 @@
         "subscription_payments_vendor_id_vendors_id_fk": {
           "name": "subscription_payments_vendor_id_vendors_id_fk",
           "tableFrom": "subscription_payments",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "subscription_payments_subscription_id_subscriptions_id_fk": {
           "name": "subscription_payments_subscription_id_subscriptions_id_fk",
           "tableFrom": "subscription_payments",
-          "columnsFrom": [
-            "subscription_id"
-          ],
+          "columnsFrom": ["subscription_id"],
           "tableTo": "subscriptions",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "subscription_payments_plan_id_plans_id_fk": {
           "name": "subscription_payments_plan_id_plans_id_fk",
           "tableFrom": "subscription_payments",
-          "columnsFrom": [
-            "plan_id"
-          ],
+          "columnsFrom": ["plan_id"],
           "tableTo": "plans",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -2155,10 +2031,7 @@
       "uniqueConstraints": {
         "sub_payments_provider_session": {
           "name": "sub_payments_provider_session",
-          "columns": [
-            "provider",
-            "provider_session_id"
-          ],
+          "columns": ["provider", "provider_session_id"],
           "nullsNotDistinct": false
         }
       },
@@ -2280,42 +2153,30 @@
         "subscriptions_vendor_id_vendors_id_fk": {
           "name": "subscriptions_vendor_id_vendors_id_fk",
           "tableFrom": "subscriptions",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "subscriptions_plan_id_plans_id_fk": {
           "name": "subscriptions_plan_id_plans_id_fk",
           "tableFrom": "subscriptions",
-          "columnsFrom": [
-            "plan_id"
-          ],
+          "columnsFrom": ["plan_id"],
           "tableTo": "plans",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "subscriptions_next_plan_id_plans_id_fk": {
           "name": "subscriptions_next_plan_id_plans_id_fk",
           "tableFrom": "subscriptions",
-          "columnsFrom": [
-            "next_plan_id"
-          ],
+          "columnsFrom": ["next_plan_id"],
           "tableTo": "plans",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -2324,9 +2185,7 @@
       "uniqueConstraints": {
         "subscriptions_vendor_id_unique": {
           "name": "subscriptions_vendor_id_unique",
-          "columns": [
-            "vendor_id"
-          ],
+          "columns": ["vendor_id"],
           "nullsNotDistinct": false
         }
       },
@@ -2363,14 +2222,10 @@
         "trial_claims_vendor_id_vendors_id_fk": {
           "name": "trial_claims_vendor_id_vendors_id_fk",
           "tableFrom": "trial_claims",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -2416,14 +2271,10 @@
         "usage_counters_vendor_id_vendors_id_fk": {
           "name": "usage_counters_vendor_id_vendors_id_fk",
           "tableFrom": "usage_counters",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -2431,11 +2282,7 @@
       "compositePrimaryKeys": {
         "usage_counters_vendor_id_metric_month_pk": {
           "name": "usage_counters_vendor_id_metric_month_pk",
-          "columns": [
-            "vendor_id",
-            "metric",
-            "month"
-          ]
+          "columns": ["vendor_id", "metric", "month"]
         }
       },
       "uniqueConstraints": {},
@@ -2495,14 +2342,10 @@
         "vendor_accounts_vendor_id_vendors_id_fk": {
           "name": "vendor_accounts_vendor_id_vendors_id_fk",
           "tableFrom": "vendor_accounts",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -2511,16 +2354,12 @@
       "uniqueConstraints": {
         "vendor_accounts_email_unique": {
           "name": "vendor_accounts_email_unique",
-          "columns": [
-            "email"
-          ],
+          "columns": ["email"],
           "nullsNotDistinct": false
         },
         "vendor_accounts_vendor_id_unique": {
           "name": "vendor_accounts_vendor_id_unique",
-          "columns": [
-            "vendor_id"
-          ],
+          "columns": ["vendor_id"],
           "nullsNotDistinct": false
         }
       },
@@ -2620,14 +2459,10 @@
         "vendor_notifications_vendor_id_vendors_id_fk": {
           "name": "vendor_notifications_vendor_id_vendors_id_fk",
           "tableFrom": "vendor_notifications",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -2710,28 +2545,20 @@
         "vendor_sessions_account_id_vendor_accounts_id_fk": {
           "name": "vendor_sessions_account_id_vendor_accounts_id_fk",
           "tableFrom": "vendor_sessions",
-          "columnsFrom": [
-            "account_id"
-          ],
+          "columnsFrom": ["account_id"],
           "tableTo": "vendor_accounts",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "vendor_sessions_vendor_id_vendors_id_fk": {
           "name": "vendor_sessions_vendor_id_vendors_id_fk",
           "tableFrom": "vendor_sessions",
-          "columnsFrom": [
-            "vendor_id"
-          ],
+          "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -2740,9 +2567,7 @@
       "uniqueConstraints": {
         "vendor_sessions_token_hash_unique": {
           "name": "vendor_sessions_token_hash_unique",
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "nullsNotDistinct": false
         }
       },
@@ -2827,9 +2652,7 @@
       "uniqueConstraints": {
         "vendors_slug_unique": {
           "name": "vendors_slug_unique",
-          "columns": [
-            "slug"
-          ],
+          "columns": ["slug"],
           "nullsNotDistinct": false
         }
       },
@@ -2914,14 +2737,10 @@
         "chat_sessions_conversation_id_conversations_id_fk": {
           "name": "chat_sessions_conversation_id_conversations_id_fk",
           "tableFrom": "chat_sessions",
-          "columnsFrom": [
-            "conversation_id"
-          ],
+          "columnsFrom": ["conversation_id"],
           "tableTo": "conversations",
           "schemaTo": "agent",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -2930,9 +2749,7 @@
       "uniqueConstraints": {
         "chat_sessions_token_hash_unique": {
           "name": "chat_sessions_token_hash_unique",
-          "columns": [
-            "token_hash"
-          ],
+          "columns": ["token_hash"],
           "nullsNotDistinct": false
         }
       },
@@ -3053,11 +2870,7 @@
       "uniqueConstraints": {
         "conversations_vendor_channel_user": {
           "name": "conversations_vendor_channel_user",
-          "columns": [
-            "vendor_id",
-            "channel",
-            "external_user_id"
-          ],
+          "columns": ["vendor_id", "channel", "external_user_id"],
           "nullsNotDistinct": false
         }
       },
@@ -3284,14 +3097,10 @@
         "messages_conversation_id_conversations_id_fk": {
           "name": "messages_conversation_id_conversations_id_fk",
           "tableFrom": "messages",
-          "columnsFrom": [
-            "conversation_id"
-          ],
+          "columnsFrom": ["conversation_id"],
           "tableTo": "conversations",
           "schemaTo": "agent",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -3300,10 +3109,7 @@
       "uniqueConstraints": {
         "messages_conversation_client_id": {
           "name": "messages_conversation_client_id",
-          "columns": [
-            "conversation_id",
-            "client_message_id"
-          ],
+          "columns": ["conversation_id", "client_message_id"],
           "nullsNotDistinct": false
         }
       },
@@ -3404,32 +3210,17 @@
     "core.channel": {
       "name": "channel",
       "schema": "core",
-      "values": [
-        "whatsapp",
-        "instagram",
-        "web"
-      ]
+      "values": ["whatsapp", "instagram", "web"]
     },
     "core.order_status": {
       "name": "order_status",
       "schema": "core",
-      "values": [
-        "pending_payment",
-        "paid",
-        "fulfilled",
-        "cancelled",
-        "expired"
-      ]
+      "values": ["pending_payment", "paid", "fulfilled", "cancelled", "expired"]
     },
     "core.payment_status": {
       "name": "payment_status",
       "schema": "core",
-      "values": [
-        "pending",
-        "paid",
-        "expired",
-        "cancelled"
-      ]
+      "values": ["pending", "paid", "expired", "cancelled"]
     }
   },
   "schemas": {

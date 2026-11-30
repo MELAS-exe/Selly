@@ -29,7 +29,7 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 
 function arg(name: string): string | undefined {
-  const i = process.argv.indexOf(`--${name}`);
+  const i = process.argv.findIndex((a) => a === `--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
@@ -108,7 +108,6 @@ interface CaseResult {
   id: string;
   lang: string;
   intent: string;
-  wolofToCheck: boolean;
   turns: number;
   observation: TurnObservation;
   grade: Grade;
@@ -184,7 +183,6 @@ export async function runCase(
       id: c.id,
       lang: c.lang,
       intent: c.intent,
-      wolofToCheck: Boolean(c.wolofToCheck),
       turns: c.turns.length,
       observation,
       grade: grade(c, observation),
@@ -202,7 +200,6 @@ export async function runCase(
       id: c.id,
       lang: c.lang,
       intent: c.intent,
-      wolofToCheck: Boolean(c.wolofToCheck),
       turns: c.turns.length,
       observation,
       grade: {
@@ -250,7 +247,7 @@ export function summarise(results: CaseResult[], model: string, eurPerUsd: numbe
     : null;
   const latencies = results.map((r) => r.observation.latencyMs).filter((x) => x > 0);
   const byLang = Object.fromEntries(
-    ['fr', 'en', 'wo', 'mixed'].map((l) => {
+    ['fr', 'en', 'es', 'pt', 'mixed'].map((l) => {
       const rs = results.filter((r) => r.lang === l);
       return [
         l,
@@ -310,10 +307,6 @@ function markdown(s: ReturnType<typeof summarise>, results: CaseResult[]): strin
     '| --- | --- | --- |',
     ...Object.entries(s.byLang).map(([l, v]) => `| ${l} | ${v.cases} | ${v.pass ?? '-'} % |`),
     '',
-    results.some((r) => r.wolofToCheck)
-      ? `${results.filter((r) => r.wolofToCheck).length} Wolof or mixed cases are not checked by a native speaker yet: their scores do not count.`
-      : 'Wolof and mixed cases checked by a native speaker.',
-    '',
     '## Failures',
     '',
     ...results
@@ -341,7 +334,7 @@ async function main() {
   const tpm = Number(arg('tpm') ?? process.env.EVAL_TPM ?? (model.startsWith('groq:') ? 7000 : 0));
   const pacer = tpm > 0 ? new Pacer(tpm) : undefined;
   // One case at a time when paced: four at once overran Groq's per-minute limit, and every failed
-  // call became a handoff (38 % instead of 77 % on the Wolof cases).
+  // call became a handoff (38 % instead of 77 % on the mixed-language cases).
   const concurrency = Number(arg('concurrency') ?? (pacer ? 1 : 4));
   // Prices for a model the table does not know (USD per million tokens), e.g. a Groq model.
   const priceIn = arg('price-in');

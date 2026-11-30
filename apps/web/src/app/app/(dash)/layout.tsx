@@ -3,7 +3,7 @@ import { type ReactNode, Suspense } from 'react';
 import { DashboardShell } from '@/components/dashboard/shell';
 
 export const metadata: Metadata = {
-  title: { default: 'Tableau de bord', template: '%s · Tableau de bord' },
+  title: { default: 'Dashboard', template: '%s · Dashboard' },
   robots: { index: false },
 };
 

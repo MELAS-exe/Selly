@@ -5,6 +5,7 @@
 import type { AgentReply } from '../channels/types';
 import type { CoreClient } from '../core/client';
 import type { AgentProfile } from '../core/types';
+import { detectLang, type Lang, langOfLocale, pick, replyLang } from '../i18n';
 import type { AgentStore, Conversation, ConversationState, StoredMessage } from '../store/types';
 import {
   type HandoffRequest,
@@ -15,9 +16,10 @@ import {
 } from '../tools';
 import type { ProductExtractor } from '../vision';
 import { extractQuickReplies, filterReply, unbackedAmounts, unbackedOrderNumbers } from './filter';
-import { asksForHuman, claimsOrder, negotiates, totalsIn } from './intents';
+import { asksForHuman, claimsOrder, negotiates } from './intents';
 import type { LlmBlock, LlmMessage, LlmProvider } from './llm';
 import { textOf } from './llm';
+import { formatAmount, numbersIn, totalsIn } from './money';
 import { SUMMARY_PROMPT, systemPrompt } from './prompt';
 
 export const MAX_TOOL_ROUNDS = 4;
@@ -71,6 +73,7 @@ export class AgentEngine {
     const started = Date.now();
     const { conversation: conv, profile } = req;
     const role = conv.role;
+    const currency = profile.currency;
     const controller = new AbortController();
     const deadlineAt = Date.now() + this.deps.deadlineMs;
     const timer = setTimeout(() => controller.abort(new TurnTimeoutError()), this.deps.deadlineMs);
@@ -106,7 +109,8 @@ export class AgentEngine {
     const thisTurn = new Set(req.inbound.map((m) => m.id));
     for (const m of history) {
       if (negotiating && thisTurn.has(m.id)) continue;
-      for (const n of numbersIn(req.transcripts?.[m.id] ?? m.text ?? '')) ctx.out.amounts.add(n);
+      for (const n of numbersIn(req.transcripts?.[m.id] ?? m.text ?? '', currency))
+        ctx.out.amounts.add(n);
     }
     // Order numbers the reply may name: orders of this chat, the ones tools return this turn (added
     // below), and the ones the person wrote. Any other is an order the model made up.
@@ -117,11 +121,10 @@ export class AgentEngine {
 
     // Delivery fees of the shop profile are server facts in the prompt: a reply may quote them.
     for (const z of profile.delivery.zones) ctx.out.amounts.add(z.fee.amount);
-    // Small models answer in French whatever the rule says: name the language when it is English.
-    const replyLanguage =
-      role === 'customer' && profile.languages.includes('en') && looksEnglish(lastText)
-        ? ('en' as const)
-        : undefined;
+    // Small models answer in one language whatever the rule says: name the language when the code can tell it.
+    const replyLanguage = detectLang(lastText);
+    const lang = replyLang(lastText, profile.locale);
+    const vendorLang = langOfLocale(profile.locale);
     const system = systemPrompt(role, profile, conv, this.now(), replyLanguage, negotiating);
     // Totals the reply may state: the last quote's, and those tools return this turn (added below).
     const knownTotals = new Set<number>(
@@ -139,7 +142,11 @@ export class AgentEngine {
         0,
         started,
         'customer_request',
-        `Le client demande à parler au vendeur : « ${lastText.slice(0, 300)} »`,
+        pick(vendorLang, {
+          en: `The customer asks to talk to the vendor: "${lastText.slice(0, 300)}"`,
+          fr: `Le client demande à parler au vendeur : « ${lastText.slice(0, 300)} »`,
+        }),
+        lang,
       );
     }
     const tools = toolDefinitions(role);
@@ -188,7 +195,11 @@ export class AgentEngine {
             outputTokens,
             started,
             'unsure',
-            'Le modèle a refusé de répondre.',
+            pick(vendorLang, {
+              en: 'The model declined to answer.',
+              fr: 'Le modèle a refusé de répondre.',
+            }),
+            lang,
           );
         }
 
@@ -200,7 +211,7 @@ export class AgentEngine {
 
         if (uses.length === 0) {
           const text = textOf(res.content);
-          const badAmounts = unbackedAmounts(text, ctx.out.amounts);
+          const badAmounts = unbackedAmounts(text, ctx.out.amounts, currency);
           const badOrders = unbackedOrderNumbers(text, knownOrders);
           // An order claimed without a number, or a total no quote gave, is made up as well.
           const created = toolCalls.some((t) => t.name === 'create_order' && t.ok);
@@ -210,8 +221,8 @@ export class AgentEngine {
             claimsOrder(text) &&
             ![...knownOrders].some((n) => text.includes(n))
           )
-            badOrders.push('(sans numéro)');
-          for (const n of totalsIn(text))
+            badOrders.push('(no number)');
+          for (const n of totalsIn(text, currency))
             if (!knownTotals.has(n) && !badAmounts.includes(n)) badAmounts.push(n);
           const bad = [...badAmounts.map(String), ...badOrders];
           if (bad.length > 0 && !corrected) {
@@ -223,8 +234,8 @@ export class AgentEngine {
                 {
                   type: 'text',
                   text: badOrders.length
-                    ? `[Contrôle automatique] Ta réponse annonce des commandes qui n'existent pas : ${badOrders.join(', ')}. Une commande n'existe qu'après un create_order réussi. Appelle l'outil ou réécris la réponse sans ce numéro.`
-                    : `[Contrôle automatique] Ta réponse cite des montants qu'aucun outil n'a renvoyés : ${badAmounts.join(', ')}. Vérifie avec un outil ou réécris la réponse sans ces montants.`,
+                    ? `[Automatic check] Your reply announces orders that do not exist: ${badOrders.join(', ')}. An order only exists after a successful create_order. Call the tool, or rewrite the reply without that number.`
+                    : `[Automatic check] Your reply quotes amounts that no tool returned: ${badAmounts.map((n) => formatAmount({ amount: n, currency }, profile.locale)).join(', ')}. Check with a tool, or rewrite the reply without these amounts.`,
                 },
               ],
             });
@@ -239,8 +250,15 @@ export class AgentEngine {
               started,
               'unsure',
               badOrders.length
-                ? `Commande annoncée sans avoir été créée : ${badOrders.join(', ')}`
-                : `Montants non vérifiés dans la réponse : ${badAmounts.join(', ')}`,
+                ? pick(vendorLang, {
+                    en: `Order announced without being created: ${badOrders.join(', ')}`,
+                    fr: `Commande annoncée sans avoir été créée : ${badOrders.join(', ')}`,
+                  })
+                : pick(vendorLang, {
+                    en: `Unverified amounts in the reply: ${badAmounts.join(', ')}`,
+                    fr: `Montants non vérifiés dans la réponse : ${badAmounts.join(', ')}`,
+                  }),
+              lang,
             );
           }
           // A reply that says the vendor takes over must really hand over: otherwise the customer waits
@@ -248,11 +266,10 @@ export class AgentEngine {
           if (role === 'customer' && !ctx.out.handoff && announcesHandoff(text))
             ctx.out.handoff = {
               reason: 'customer_request',
-              summary:
-                `L'assistant a annoncé un passage au vendeur. Dernier message : ${lastText}`.slice(
-                  0,
-                  500,
-                ),
+              summary: pick(vendorLang, {
+                en: `The assistant announced a handover to the vendor. Last message: ${lastText}`,
+                fr: `L'assistant a annoncé un passage au vendeur. Dernier message : ${lastText}`,
+              }).slice(0, 500),
             };
           finalText = text;
           break;
@@ -266,7 +283,11 @@ export class AgentEngine {
             outputTokens,
             started,
             'unsure',
-            'Trop d’appels d’outils pour un seul message.',
+            pick(vendorLang, {
+              en: 'Too many tool calls for a single message.',
+              fr: 'Trop d’appels d’outils pour un seul message.',
+            }),
+            lang,
           );
         }
 
@@ -288,7 +309,7 @@ export class AgentEngine {
         if (round + 1 >= MAX_TOOL_ROUNDS)
           results.push({
             type: 'text',
-            text: '[Contrôle automatique] Dernier tour : réponds maintenant sans appeler d’outil.',
+            text: '[Automatic check] Last round: answer now without calling a tool.',
           });
         messages.push({ role: 'user', content: results });
       }
@@ -300,7 +321,10 @@ export class AgentEngine {
     }
 
     const { text: withoutButtons, quickReplies: proposed } = extractQuickReplies(finalText);
-    const filterOpts = { appBaseUrl: this.deps.appBaseUrl, whatsappLink: profile.whatsapp_link };
+    const filterOpts = {
+      appBaseUrl: this.deps.appBaseUrl,
+      contactPhone: profile.contact_phone_e164,
+    };
     const text = filterReply(withoutButtons, filterOpts);
     // Button labels are seen by the customer too: a label the filter would change is dropped.
     const quickReplies = proposed.filter((q) => filterReply(q.label, filterOpts) === q.label);
@@ -308,7 +332,7 @@ export class AgentEngine {
     state.turnsSinceSummary = (state.turnsSinceSummary ?? 0) + 1;
     return {
       reply: {
-        text: text || 'Je transmets votre message au vendeur, il vous répond très vite.',
+        text: text || handoffReply(lang),
         cards: ctx.out.cards,
         quickReplies: (ctx.out.quickReplies.length > 0 ? ctx.out.quickReplies : quickReplies).slice(
           0,
@@ -330,9 +354,10 @@ export class AgentEngine {
     started: number,
     reason: HandoffRequest['reason'],
     summary: string,
+    lang: Lang,
   ): TurnResult {
     return {
-      reply: { text: FIXED_HANDOFF_REPLY, cards: [], quickReplies: [] },
+      reply: { text: handoffReply(lang), cards: [], quickReplies: [] },
       toolCalls,
       usage: { inputTokens, outputTokens, latencyMs: Date.now() - started },
       handoff: ctx.out.handoff ?? { reason, summary },
@@ -358,7 +383,7 @@ export class AgentEngine {
             content: [
               {
                 type: 'text',
-                text: `Résumé précédent : ${conv.summary || '(aucun)'}\n\n${transcript}`,
+                text: `Previous summary: ${conv.summary || '(none)'}\n\n${transcript}`,
               },
             ],
           },
@@ -385,14 +410,16 @@ export class AgentEngine {
   }
 }
 
-export const FIXED_HANDOFF_REPLY =
-  'Je transmets votre message au vendeur, il vous répond très vite.';
-
-function numbersIn(text: string): number[] {
-  return [...text.matchAll(/\d{1,3}(?:[   .,]\d{3})+|\d+/g)].map((m) =>
-    Number(m[0].replace(/[   .,]/g, '')),
-  );
-}
+const HANDOFF_REPLIES: Record<Lang, string> = {
+  en: 'I am passing your message to the vendor, who will answer you very soon.',
+  fr: 'Je transmets votre message au vendeur, il vous répond très vite.',
+  es: 'Le paso su mensaje al vendedor, que le responderá muy pronto.',
+  pt: 'Estou passando a sua mensagem ao vendedor, que responderá em breve.',
+};
+/** The fixed reply when the vendor takes over, in the language of the customer's message. */
+export const handoffReply = (lang: Lang) => HANDOFF_REPLIES[lang];
+/** The English text, for code that has no language to go on. */
+export const FIXED_HANDOFF_REPLY = HANDOFF_REPLIES.en;
 
 /** Stored messages to model messages: customer or vendor (inbound) → user, agent and vendor (outbound) → assistant. */
 export function toLlmMessages(
@@ -407,24 +434,24 @@ export function toLlmMessages(
   };
   for (const m of history) {
     let text = transcripts[m.id] ?? m.text ?? '';
-    if (m.kind === 'audio' && transcripts[m.id]) text = `[Vocal transcrit] ${text}`;
-    if (m.imageKeys.length > 0) text = `${text}\n[${m.imageKeys.length} photo(s) jointe(s)]`.trim();
+    if (m.kind === 'audio' && transcripts[m.id]) text = `[Voice note transcript] ${text}`;
+    if (m.imageKeys.length > 0) text = `${text}\n[${m.imageKeys.length} photo(s) attached]`.trim();
     if (m.direction === 'in') {
       if (!text) continue;
       push('user', text);
     } else if (m.author === 'agent') {
       if (text) push('assistant', text);
     } else if (m.author === 'vendor') {
-      push('assistant', `[Message écrit par le vendeur lui-même] ${text}`);
+      push('assistant', `[Message written by the vendor themselves] ${text}`);
     } else if (m.author === 'system' && text) {
-      push('user', `[Information système, pas un message du client] ${text}`);
+      push('user', `[System information, not a message from the customer] ${text}`);
     }
   }
   while (out[0]?.role === 'assistant') out.shift();
   return out;
 }
 
-/** « +221 77 *** ** 67 »: keeps the country code and the last two digits of any phone-like value. */
+/** « +1 415 *** ** 00 »: keeps the first three digits of the country code and number, and the last two. */
 export function maskPhones<T>(value: T): T {
   const json = JSON.stringify(value).replace(/\+?\d[\d .-]{6,}\d/g, (m) => {
     const d = m.replace(/\D/g, '');
@@ -439,21 +466,11 @@ const HANDOFF_PHRASES = [
   /\bje\s+pr[ée]viens\s+(?:le|la)\s+(?:vendeu[rs]e?|boutique)/i,
   /\b(?:le|la)\s+vendeu[rs]e?\s+(?:va\s+vous|vous)\s+(?:r[ée]pond|recontact|contact)/i,
   /\b(?:i\s+will|i'll)\s+(?:hand\s+you\s+over|connect\s+you|pass\s+your\s+(?:message|request))/i,
+  /\b(?:le\s+paso\s+(?:con\s+)?el\s+vendedor|el\s+vendedor\s+le\s+(?:responder[aá]|contactar[aá]))/i,
+  /\b(?:vou\s+passar\s+(?:para\s+)?o\s+vendedor|o\s+vendedor\s+(?:vai\s+)?(?:responder|entrar\s+em\s+contato))/i,
 ];
 
 /** « je passe la main au vendeur », « je transmets votre demande », « I'll connect you with the owner »… */
 export function announcesHandoff(text: string): boolean {
   return HANDOFF_PHRASES.some((re) => re.test(text));
-}
-
-const EN_WORDS =
-  /\b(?:the|you|do|does|have|is|are|can|i|my|what|how|much|your|want|to|in|size|deliver|please|hello|hi)\b/g;
-const FR_WORDS = /\b(?:le|la|les|vous|est|avez|je|un|une|des|du|de|pour|combien|bonjour|svp|en)\b/g;
-
-/** Enough common English words, and more than French ones, to call a message English. */
-export function looksEnglish(text: string): boolean {
-  const t = text.toLowerCase();
-  const en = (t.match(EN_WORDS) ?? []).length;
-  const fr = (t.match(FR_WORDS) ?? []).length;
-  return en >= 2 && en > fr;
 }

@@ -28,10 +28,12 @@ const searchQuery = z.object({
   q: z.string().trim().min(1).max(100).optional(),
   size: z.string().trim().min(1).max(20).optional(),
   color: z.string().trim().min(1).max(30).optional(),
-  max_price_xof: z.coerce.number().int().positive().optional(),
+  // In minor units of the shop's currency (cents).
+  max_price: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(5).default(5),
 });
-const moneyIn = z.object({ amount: z.number().int(), currency: z.enum(['XOF', 'SAT']) });
+const currencyCode = z.string().regex(/^[A-Z]{3}$/);
+const moneyIn = z.object({ amount: z.number().int(), currency: currencyCode });
 const productPatch = z
   .strictObject({
     title: z.string().min(2).max(120).optional(),
@@ -52,7 +54,7 @@ const page = z.object({
 // Public storefront reads: store profile, catalog pages, product detail (architecture.md 3.4, 5.2 group A).
 const moneyStrict = z.strictObject({
   amount: z.number().int().positive(),
-  currency: z.enum(['XOF', 'SAT']),
+  currency: currencyCode,
 });
 const productCreate = z.strictObject({
   title: z.string().trim().min(2).max(120),
@@ -84,8 +86,8 @@ export const catalogModule: FastifyPluginAsync = async (app) => {
   const ctx = () => app.ctx;
 
   /**
-   * Who sees the catalog: everyone when the shop is published; only its owner, in preview, when it is not (no
-   * wallet yet, trial over, plan suspended). A preview is never cached by a CDN or shared.
+   * Who sees the catalog: everyone when the shop is published; only its owner, in preview, when it is not (trial
+   * over, plan suspended). A preview is never cached by a CDN or shared.
    */
   async function access(req: FastifyRequest, reply: FastifyReply, vendor: Vendor) {
     if ((await storeStatus(ctx(), vendor)) === 'active') {
@@ -140,7 +142,7 @@ export const catalogModule: FastifyPluginAsync = async (app) => {
       q: q.q,
       size: q.size,
       color: q.color,
-      maxPriceXof: q.max_price_xof,
+      maxPrice: q.max_price,
       limit: q.limit,
     });
   });
