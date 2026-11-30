@@ -14,6 +14,19 @@
   <img src="apps/web/public/brand/selly-mascot.png" alt="Selly, the sales assistant mascot" width="180">
 </p>
 
+## Screenshots
+
+Taken from the running app (fake payment provider, demo shop Maple & Co).
+
+|                                                           |                                                                  |
+| --------------------------------------------------------- | ---------------------------------------------------------------- |
+| ![Landing](docs/screenshots/landing.png)                  | ![Pricing](docs/screenshots/pricing.png)                         |
+| ![Storefront](docs/screenshots/storefront.png)            | ![Product](docs/screenshots/product.png)                         |
+| ![Checkout](docs/screenshots/checkout.png)                | ![Payment received](docs/screenshots/payment-success.png)        |
+| ![Dashboard](docs/screenshots/dashboard.png)              | ![Orders](docs/screenshots/orders.png)                           |
+| ![Payouts (Stripe Connect)](docs/screenshots/payouts.png) | ![Billing (Stripe Billing)](docs/screenshots/billing.png)        |
+| ![Sign in](docs/screenshots/login.png)                    | ![Storefront on a phone](docs/screenshots/storefront-mobile.png) |
+
 ## What Selly does
 
 A vendor sets up a shop in a few minutes and gets a link. Customers browse it from their phone, ask Selly (the shop's
@@ -26,7 +39,8 @@ subscription.
 - **Selly, the sales assistant.** A chat in every shop that answers questions, shows products and builds carts. The
   vendor can take over a conversation at any time.
 - **Stripe payments.** Customers pay on Stripe Checkout. Each vendor is paid through a Stripe Connect Express account
-  (destination charges, with an optional platform fee). Selly's own plans are paid to the platform's Stripe account.
+  (destination charges, with an optional platform fee). Selly's own plans are Stripe Billing subscriptions on the
+  platform's Stripe account: Stripe renews them, sends the invoices and hosts the Customer Portal.
 - **Email and password sign-in.** Vendors sign up with an email and a password. Sessions are httpOnly cookies, and
   sensitive actions ask for the password again (step-up).
 - **Multi-currency.** Money is stored as integer minor units plus an ISO 4217 currency (see `@selly/money`). Each shop
@@ -115,8 +129,12 @@ Core simulates Stripe in memory. Every vendor counts as fully onboarded. A check
 4. Restart core. In the dashboard, open **Payouts** and complete the Connect Express onboarding in test mode.
 5. Order from the shop and pay with the test card `4242 4242 4242 4242`, any future expiry, any CVC.
 
-Core handles `checkout.session.completed`, `checkout.session.expired` and `account.updated`. Webhooks are idempotent
-(`stripe_events`), and a reconciler polls open sessions as a backup.
+Core handles `checkout.session.completed`, `checkout.session.expired`, `account.updated` and, for Selly's own plans,
+`invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated` and `customer.subscription.deleted`. Webhooks
+are idempotent (`stripe_events`), and a reconciler polls open sessions and re-reads plan subscriptions as a backup.
+To test a plan purchase, subscribe from **Billing** with the same test card; **Manage billing** opens the Customer
+Portal (in test mode Stripe asks you to save the portal settings once at
+https://dashboard.stripe.com/test/settings/billing/portal, otherwise core creates a configuration through the API).
 
 ## Architecture
 

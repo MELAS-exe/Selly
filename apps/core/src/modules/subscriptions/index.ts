@@ -4,9 +4,9 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { withIdempotency } from '../../idempotency';
 import { requireVendor } from '../auth/http';
+import { requireStepUp } from '../auth/service';
 import { findVendorById, storeStatus, vendorSettings } from '../catalog/store';
 import {
-  createSubscriptionPayment,
   findPayment,
   listPayments,
   planView,
@@ -24,6 +24,7 @@ import {
   reportUsage,
   usageThisMonth,
 } from './service';
+import { createSubscriptionCheckout, startPortal } from './stripe-billing';
 
 const usageBody = z.strictObject({
   metric: z.enum(['agent_turns', 'drafts']),
@@ -41,8 +42,9 @@ const listQuery = z.object({
 
 export { GRACE_DAYS, TRIAL_DAYS };
 
-// Plans, trial, subscription payments, periods, limits, grace (architecture.md 3.7).
-// The rules live in billing.ts (trial, invoices, settlement, status job) and service.ts (status, limits, usage).
+// Plans, trial, Stripe subscription (checkout, portal, invoices), periods, limits, grace (architecture.md 3.7).
+// The rules live in billing.ts (trial, views, status job), stripe-billing.ts (Stripe Billing) and service.ts (status,
+// limits, usage).
 export const subscriptionsModule: FastifyPluginAsync = async (app) => {
   // Before each turn the agent asks: is the shop open, may the agent answer, how much quota is left?
   app.get<{ Params: { id: string } }>('/internal/v1/vendors/:id/entitlements', async (req) => {
@@ -128,10 +130,22 @@ export const subscriptionsModule: FastifyPluginAsync = async (app) => {
         body,
         async () => ({
           status: 201,
-          body: await createSubscriptionPayment(app.ctx, s.vendorId, body),
+          body: await createSubscriptionCheckout(app.ctx, s.vendorId, body),
         }),
       );
       return reply.code(res.status).send(res.body);
+    },
+  );
+
+  // The Stripe Customer Portal: payment method, plan change, cancellation, invoices. Like payouts onboarding it
+  // changes how and what the vendor pays, so it needs the password again.
+  app.post(
+    '/api/v1/vendors/me/subscription/portal',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req) => {
+      const s = await requireVendor(app.ctx, req);
+      requireStepUp(app.ctx, s);
+      return startPortal(app.ctx, s.vendorId);
     },
   );
 

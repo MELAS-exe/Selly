@@ -14,9 +14,7 @@ import {
   orderPayload,
   payOrder,
   reconcileLateOnce,
-  reconcileLateSubscriptionPayments,
   reconcileOnce,
-  reconcileSubscriptionPayments,
   SERVICE_TOKEN,
   startCheckout,
   type TestApp,
@@ -162,36 +160,5 @@ describe('late payments', () => {
     expect(await reconcileLateOnce(t.ctx)).toMatchObject({ settled: 1 });
     expect(await status()).toBe('paid');
     expect(await reconcileLateOnce(t.ctx)).toMatchObject({ settled: 0 });
-  });
-
-  it('extends a subscription paid after its checkout expired', async () => {
-    const s = await createShop(t.db, 'late-sub');
-    const { cookie } = await createVendorSession(t, s.vendorId);
-    const res = await t.app.inject({
-      method: 'POST',
-      url: '/api/v1/vendors/me/subscription/checkout',
-      headers: {
-        origin: 'http://localhost:3000',
-        cookie: `selly_session=${cookie}`,
-        'idempotency-key': idemKey(),
-      },
-      payload: { plan_id: 'pro', months: 1 },
-    });
-    expect(res.statusCode, res.body).toBe(201);
-    const inv = res.json();
-    t.clock.advance(61 * 60_000);
-    await reconcileSubscriptionPayments(t.ctx);
-    const [pending] = await t.db
-      .select()
-      .from(core.subscriptionPayments)
-      .where(eq(core.subscriptionPayments.id, inv.id));
-    expect(pending?.status).toBe('expired');
-    (t.fake as NonNullable<typeof t.fake>).markPaid(pending?.providerSessionId as string);
-    expect(await reconcileLateSubscriptionPayments(t.ctx)).toMatchObject({ settled: 1 });
-    const [row] = await t.db
-      .select()
-      .from(core.subscriptionPayments)
-      .where(eq(core.subscriptionPayments.id, inv.id));
-    expect(row?.status).toBe('paid');
   });
 });

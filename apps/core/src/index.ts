@@ -15,11 +15,8 @@ import { FakePaymentProvider } from './modules/payments/fake';
 import type { PaymentProvider } from './modules/payments/provider';
 import { reconcileLateOnce, reconcileOnce } from './modules/payments/service';
 import { StripePaymentProvider, stripeClient } from './modules/payments/stripe';
-import {
-  reconcileLateSubscriptionPayments,
-  reconcileSubscriptionPayments,
-  runSubscriptionJob,
-} from './modules/subscriptions/billing';
+import { runSubscriptionJob } from './modules/subscriptions/billing';
+import { reconcileSubscriptions } from './modules/subscriptions/stripe-billing';
 import { PgSignals, Signals } from './signals';
 
 async function main() {
@@ -102,12 +99,11 @@ async function main() {
   // Reconciler: asks Stripe about open Checkout Sessions and expires unpaid orders (architecture.md 7.3).
   every(config.RECONCILE_INTERVAL_MS, 'reconciler', async () => {
     await reconcileOnce(ctx, app.log);
-    await reconcileSubscriptionPayments(ctx, app.log);
+    await reconcileSubscriptions(ctx, app.log);
   });
   // Sessions paid after they expired (architecture.md 4.4).
   every(config.LATE_PAYMENT_INTERVAL_MS, 'late payment check', async () => {
     await reconcileLateOnce(ctx, app.log);
-    await reconcileLateSubscriptionPayments(ctx, app.log);
   });
   // Event dispatcher: delivers the outbox to the agent, signed, in order per order.
   every(config.EVENTS_DISPATCH_INTERVAL_MS, 'event dispatch', () =>

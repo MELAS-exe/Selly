@@ -1,6 +1,6 @@
 {
-  "id": "32895d59-1ec7-4a4d-9d07-b9ce4858f1e0",
-  "prevId": "4b445d10-2c1d-4277-b451-64fb08c56b5a",
+  "id": "d57c0057-7aba-420e-8806-0fb5e3903499",
+  "prevId": "d8bd5194-542e-4e08-87d2-d7efe77a5629",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -51,6 +51,72 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "core.billing_customers": {
+      "name": "billing_customers",
+      "schema": "core",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "vendor_id": {
+          "name": "vendor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stripe_customer_id": {
+          "name": "stripe_customer_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "billing_customers_vendor_id_vendors_id_fk": {
+          "name": "billing_customers_vendor_id_vendors_id_fk",
+          "tableFrom": "billing_customers",
+          "columnsFrom": ["vendor_id"],
+          "tableTo": "vendors",
+          "schemaTo": "core",
+          "columnsTo": ["id"],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "billing_customers_vendor_id_unique": {
+          "name": "billing_customers_vendor_id_unique",
+          "columns": ["vendor_id"],
+          "nullsNotDistinct": false
+        },
+        "billing_customers_stripe_customer_id_unique": {
+          "name": "billing_customers_stripe_customer_id_unique",
+          "columns": ["stripe_customer_id"],
+          "nullsNotDistinct": false
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1833,8 +1899,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "core.subscription_payments": {
-      "name": "subscription_payments",
+    "core.subscription_invoices": {
+      "name": "subscription_invoices",
       "schema": "core",
       "columns": {
         "id": {
@@ -1855,6 +1921,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stripe_invoice_id": {
+          "name": "stripe_invoice_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "plan_id": {
           "name": "plan_id",
           "type": "text",
@@ -1867,18 +1945,17 @@
           "primaryKey": false,
           "notNull": true
         },
-        "list_price": {
-          "name": "list_price",
-          "type": "bigint",
+        "status": {
+          "name": "status",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "credit": {
-          "name": "credit",
+        "subtotal": {
+          "name": "subtotal",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true,
-          "default": 0
+          "notNull": true
         },
         "amount": {
           "name": "amount",
@@ -1892,47 +1969,15 @@
           "primaryKey": false,
           "notNull": true
         },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_session_id": {
-          "name": "provider_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_payment_intent_id": {
-          "name": "provider_payment_intent_id",
+        "hosted_invoice_url": {
+          "name": "hosted_invoice_url",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "checkout_url": {
-          "name": "checkout_url",
+        "invoice_pdf": {
+          "name": "invoice_pdf",
           "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "payment_status",
-          "typeSchema": "core",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "paid_at": {
-          "name": "paid_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -1948,6 +1993,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "paid_at": {
+          "name": "paid_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1957,8 +2008,8 @@
         }
       },
       "indexes": {
-        "subscription_payments_by_vendor": {
-          "name": "subscription_payments_by_vendor",
+        "subscription_invoices_by_vendor": {
+          "name": "subscription_invoices_by_vendor",
           "columns": [
             {
               "expression": "vendor_id",
@@ -1977,28 +2028,12 @@
           "with": {},
           "method": "btree",
           "concurrently": false
-        },
-        "subscription_payments_pending_expiry": {
-          "name": "subscription_payments_pending_expiry",
-          "columns": [
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "with": {},
-          "method": "btree",
-          "where": "\"core\".\"subscription_payments\".\"status\" = 'pending'",
-          "concurrently": false
         }
       },
       "foreignKeys": {
-        "subscription_payments_vendor_id_vendors_id_fk": {
-          "name": "subscription_payments_vendor_id_vendors_id_fk",
-          "tableFrom": "subscription_payments",
+        "subscription_invoices_vendor_id_vendors_id_fk": {
+          "name": "subscription_invoices_vendor_id_vendors_id_fk",
+          "tableFrom": "subscription_invoices",
           "columnsFrom": ["vendor_id"],
           "tableTo": "vendors",
           "schemaTo": "core",
@@ -2006,9 +2041,9 @@
           "onUpdate": "no action",
           "onDelete": "no action"
         },
-        "subscription_payments_subscription_id_subscriptions_id_fk": {
-          "name": "subscription_payments_subscription_id_subscriptions_id_fk",
-          "tableFrom": "subscription_payments",
+        "subscription_invoices_subscription_id_subscriptions_id_fk": {
+          "name": "subscription_invoices_subscription_id_subscriptions_id_fk",
+          "tableFrom": "subscription_invoices",
           "columnsFrom": ["subscription_id"],
           "tableTo": "subscriptions",
           "schemaTo": "core",
@@ -2016,9 +2051,9 @@
           "onUpdate": "no action",
           "onDelete": "no action"
         },
-        "subscription_payments_plan_id_plans_id_fk": {
-          "name": "subscription_payments_plan_id_plans_id_fk",
-          "tableFrom": "subscription_payments",
+        "subscription_invoices_plan_id_plans_id_fk": {
+          "name": "subscription_invoices_plan_id_plans_id_fk",
+          "tableFrom": "subscription_invoices",
           "columnsFrom": ["plan_id"],
           "tableTo": "plans",
           "schemaTo": "core",
@@ -2029,25 +2064,21 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "sub_payments_provider_session": {
-          "name": "sub_payments_provider_session",
-          "columns": ["provider", "provider_session_id"],
+        "subscription_invoices_stripe_invoice_id_unique": {
+          "name": "subscription_invoices_stripe_invoice_id_unique",
+          "columns": ["stripe_invoice_id"],
           "nullsNotDistinct": false
         }
       },
       "policies": {},
       "checkConstraints": {
-        "sub_payments_currency_format": {
-          "name": "sub_payments_currency_format",
-          "value": "\"core\".\"subscription_payments\".\"currency\" ~ '^[A-Z]{3}$'"
+        "sub_invoices_currency_format": {
+          "name": "sub_invoices_currency_format",
+          "value": "\"core\".\"subscription_invoices\".\"currency\" ~ '^[A-Z]{3}$'"
         },
-        "sub_payments_months": {
-          "name": "sub_payments_months",
-          "value": "\"core\".\"subscription_payments\".\"months\" in (1, 3, 12)"
-        },
-        "sub_payments_amount": {
-          "name": "sub_payments_amount",
-          "value": "\"core\".\"subscription_payments\".\"amount\" >= 0"
+        "sub_invoices_months": {
+          "name": "sub_invoices_months",
+          "value": "\"core\".\"subscription_invoices\".\"months\" in (1, 3, 12)"
         }
       },
       "isRLSEnabled": false
@@ -2073,18 +2104,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "next_plan_id": {
-          "name": "next_plan_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "next_plan_at": {
-          "name": "next_plan_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         },
         "status": {
           "name": "status",
@@ -2115,6 +2134,25 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "stripe_subscription_id": {
+          "name": "stripe_subscription_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "billing_months": {
+          "name": "billing_months",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancel_at_period_end": {
+          "name": "cancel_at_period_end",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",
@@ -2169,16 +2207,6 @@
           "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
-        },
-        "subscriptions_next_plan_id_plans_id_fk": {
-          "name": "subscriptions_next_plan_id_plans_id_fk",
-          "tableFrom": "subscriptions",
-          "columnsFrom": ["next_plan_id"],
-          "tableTo": "plans",
-          "schemaTo": "core",
-          "columnsTo": ["id"],
-          "onUpdate": "no action",
-          "onDelete": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2187,10 +2215,20 @@
           "name": "subscriptions_vendor_id_unique",
           "columns": ["vendor_id"],
           "nullsNotDistinct": false
+        },
+        "subscriptions_stripe_subscription_id_unique": {
+          "name": "subscriptions_stripe_subscription_id_unique",
+          "columns": ["stripe_subscription_id"],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "subscriptions_billing_months": {
+          "name": "subscriptions_billing_months",
+          "value": "\"core\".\"subscriptions\".\"billing_months\" is null or \"core\".\"subscriptions\".\"billing_months\" in (1, 3, 12)"
+        }
+      },
       "isRLSEnabled": false
     },
     "core.trial_claims": {

@@ -14,6 +14,16 @@ CREATE TABLE "core"."audit_log" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "core"."billing_customers" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"vendor_id" uuid NOT NULL,
+	"provider" text NOT NULL,
+	"stripe_customer_id" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "billing_customers_vendor_id_unique" UNIQUE("vendor_id"),
+	CONSTRAINT "billing_customers_stripe_customer_id_unique" UNIQUE("stripe_customer_id")
+);
+--> statement-breakpoint
 CREATE TABLE "core"."categories" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"vendor_id" uuid NOT NULL,
@@ -251,46 +261,46 @@ CREATE TABLE "core"."stripe_events" (
 	"received_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE "core"."subscription_payments" (
+CREATE TABLE "core"."subscription_invoices" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"vendor_id" uuid NOT NULL,
 	"subscription_id" uuid,
+	"provider" text NOT NULL,
+	"stripe_invoice_id" text NOT NULL,
 	"plan_id" text NOT NULL,
 	"months" smallint NOT NULL,
-	"list_price" bigint NOT NULL,
-	"credit" bigint DEFAULT 0 NOT NULL,
+	"status" text NOT NULL,
+	"subtotal" bigint NOT NULL,
 	"amount" bigint NOT NULL,
 	"currency" char(3) NOT NULL,
-	"provider" text NOT NULL,
-	"provider_session_id" text NOT NULL,
-	"provider_payment_intent_id" text,
-	"checkout_url" text NOT NULL,
-	"status" "core"."payment_status" DEFAULT 'pending' NOT NULL,
-	"expires_at" timestamp with time zone NOT NULL,
-	"paid_at" timestamp with time zone,
+	"hosted_invoice_url" text,
+	"invoice_pdf" text,
 	"period_start" timestamp with time zone,
 	"period_end" timestamp with time zone,
+	"paid_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "sub_payments_provider_session" UNIQUE("provider","provider_session_id"),
-	CONSTRAINT "sub_payments_currency_format" CHECK ("core"."subscription_payments"."currency" ~ '^[A-Z]{3}$'),
-	CONSTRAINT "sub_payments_months" CHECK ("core"."subscription_payments"."months" in (1, 3, 12)),
-	CONSTRAINT "sub_payments_amount" CHECK ("core"."subscription_payments"."amount" >= 0)
+	CONSTRAINT "subscription_invoices_stripe_invoice_id_unique" UNIQUE("stripe_invoice_id"),
+	CONSTRAINT "sub_invoices_currency_format" CHECK ("core"."subscription_invoices"."currency" ~ '^[A-Z]{3}$'),
+	CONSTRAINT "sub_invoices_months" CHECK ("core"."subscription_invoices"."months" in (1, 3, 12))
 );
 --> statement-breakpoint
 CREATE TABLE "core"."subscriptions" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"vendor_id" uuid NOT NULL,
 	"plan_id" text NOT NULL,
-	"next_plan_id" text,
-	"next_plan_at" timestamp with time zone,
 	"status" text NOT NULL,
 	"trial_ends_at" timestamp with time zone,
 	"current_period_start" timestamp with time zone NOT NULL,
 	"current_period_end" timestamp with time zone NOT NULL,
 	"grace_ends_at" timestamp with time zone,
+	"stripe_subscription_id" text,
+	"billing_months" smallint,
+	"cancel_at_period_end" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "subscriptions_vendor_id_unique" UNIQUE("vendor_id")
+	CONSTRAINT "subscriptions_vendor_id_unique" UNIQUE("vendor_id"),
+	CONSTRAINT "subscriptions_stripe_subscription_id_unique" UNIQUE("stripe_subscription_id"),
+	CONSTRAINT "subscriptions_billing_months" CHECK ("core"."subscriptions"."billing_months" is null or "core"."subscriptions"."billing_months" in (1, 3, 12))
 );
 --> statement-breakpoint
 CREATE TABLE "core"."trial_claims" (
@@ -446,6 +456,7 @@ CREATE TABLE "agent"."vendor_settings" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+ALTER TABLE "core"."billing_customers" ADD CONSTRAINT "billing_customers_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."categories" ADD CONSTRAINT "categories_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."customer_identities" ADD CONSTRAINT "customer_identities_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."customer_identities" ADD CONSTRAINT "customer_identities_customer_id_customers_id_fk" FOREIGN KEY ("customer_id") REFERENCES "core"."customers"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -466,12 +477,11 @@ ALTER TABLE "core"."products" ADD CONSTRAINT "products_vendor_id_vendors_id_fk" 
 ALTER TABLE "core"."products" ADD CONSTRAINT "products_category_id_categories_id_fk" FOREIGN KEY ("category_id") REFERENCES "core"."categories"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."push_subscriptions" ADD CONSTRAINT "push_subscriptions_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."stripe_accounts" ADD CONSTRAINT "stripe_accounts_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "core"."subscription_payments" ADD CONSTRAINT "subscription_payments_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "core"."subscription_payments" ADD CONSTRAINT "subscription_payments_subscription_id_subscriptions_id_fk" FOREIGN KEY ("subscription_id") REFERENCES "core"."subscriptions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "core"."subscription_payments" ADD CONSTRAINT "subscription_payments_plan_id_plans_id_fk" FOREIGN KEY ("plan_id") REFERENCES "core"."plans"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "core"."subscription_invoices" ADD CONSTRAINT "subscription_invoices_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "core"."subscription_invoices" ADD CONSTRAINT "subscription_invoices_subscription_id_subscriptions_id_fk" FOREIGN KEY ("subscription_id") REFERENCES "core"."subscriptions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "core"."subscription_invoices" ADD CONSTRAINT "subscription_invoices_plan_id_plans_id_fk" FOREIGN KEY ("plan_id") REFERENCES "core"."plans"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."subscriptions" ADD CONSTRAINT "subscriptions_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."subscriptions" ADD CONSTRAINT "subscriptions_plan_id_plans_id_fk" FOREIGN KEY ("plan_id") REFERENCES "core"."plans"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "core"."subscriptions" ADD CONSTRAINT "subscriptions_next_plan_id_plans_id_fk" FOREIGN KEY ("next_plan_id") REFERENCES "core"."plans"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."trial_claims" ADD CONSTRAINT "trial_claims_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."usage_counters" ADD CONSTRAINT "usage_counters_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "core"."vendor_accounts" ADD CONSTRAINT "vendor_accounts_vendor_id_vendors_id_fk" FOREIGN KEY ("vendor_id") REFERENCES "core"."vendors"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -491,8 +501,7 @@ CREATE INDEX "products_by_category" ON "core"."products" USING btree ("category_
 CREATE INDEX "products_search" ON "core"."products" USING gin ("search");--> statement-breakpoint
 CREATE INDEX "products_title_trgm" ON "core"."products" USING gin (public.unaccent_i("title") gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "push_subscriptions_by_vendor" ON "core"."push_subscriptions" USING btree ("vendor_id");--> statement-breakpoint
-CREATE INDEX "subscription_payments_by_vendor" ON "core"."subscription_payments" USING btree ("vendor_id","created_at" DESC NULLS LAST);--> statement-breakpoint
-CREATE INDEX "subscription_payments_pending_expiry" ON "core"."subscription_payments" USING btree ("expires_at") WHERE "core"."subscription_payments"."status" = 'pending';--> statement-breakpoint
+CREATE INDEX "subscription_invoices_by_vendor" ON "core"."subscription_invoices" USING btree ("vendor_id","created_at" DESC NULLS LAST);--> statement-breakpoint
 CREATE INDEX "subscriptions_expiring" ON "core"."subscriptions" USING btree ("current_period_end") WHERE "core"."subscriptions"."status" in ('trialing', 'active', 'grace');--> statement-breakpoint
 CREATE INDEX "vendor_notifications_stream" ON "core"."vendor_notifications" USING btree ("vendor_id","id");--> statement-breakpoint
 CREATE INDEX "vendor_notifications_undelivered" ON "core"."vendor_notifications" USING btree ("id") WHERE "core"."vendor_notifications"."delivered_at" is null;--> statement-breakpoint

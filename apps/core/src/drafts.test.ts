@@ -167,7 +167,7 @@ describe('uploads and images', () => {
       cookie: s.cookie,
       headers: { 'idempotency-key': idemKey() },
       body: {
-        title: 'Boubou',
+        title: 'Kaftan',
         price: { amount: 25000, currency: 'USD' },
         image_keys: [first],
         variants: [{ options: {}, on_hand: 1 }],

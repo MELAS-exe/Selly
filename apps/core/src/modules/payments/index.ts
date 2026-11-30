@@ -60,6 +60,12 @@ export const paymentsModule: FastifyPluginAsync = async (app) => {
       async (req, reply) => {
         if (!provider.session(req.params.session))
           throw new AppError('NOT_FOUND', 'No such checkout session.');
+        // A subscription session: the fake Stripe starts the subscription and "sends" the webhooks Stripe would.
+        if (provider.session(req.params.session)?.kind === 'subscription') {
+          const { events } = provider.activateSubscription(req.params.session);
+          for (const e of events) await handleStripeEvent(ctx(), e, 'fake');
+          return reply.send({ result: 'settled', session: provider.session(req.params.session) });
+        }
         const { paymentIntentId } = provider.markPaid(req.params.session);
         const found = await provider.lookupCheckout(req.params.session);
         const result = await settleSession(ctx(), {

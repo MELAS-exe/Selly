@@ -8,8 +8,11 @@ import {
   clampExpiry,
   type PaymentProvider,
   type StripeEventLike,
+  type SubscriptionCheckoutRequest,
+  type SubscriptionSnapshot,
   WebhookSignatureError,
 } from './provider';
+import { parseSubscription } from './subscription-shapes';
 
 /** The calls core makes, so a test can hand in a stand-in. `Stripe` itself satisfies this. */
 export interface StripeClient {
@@ -21,6 +24,23 @@ export interface StripeClient {
       ): Promise<Stripe.Checkout.Session>;
       retrieve(id: string): Promise<Stripe.Checkout.Session>;
       expire(id: string): Promise<unknown>;
+    };
+  };
+  customers: {
+    create(
+      params: Stripe.CustomerCreateParams,
+      options?: Stripe.RequestOptions,
+    ): Promise<{ id: string }>;
+  };
+  subscriptions: {
+    retrieve(id: string): Promise<Stripe.Subscription>;
+  };
+  billingPortal: {
+    sessions: {
+      create(params: Stripe.BillingPortal.SessionCreateParams): Promise<{ url: string }>;
+    };
+    configurations: {
+      create(params: Stripe.BillingPortal.ConfigurationCreateParams): Promise<{ id: string }>;
     };
   };
   // Connected accounts use the Accounts v2 API: the account has configurations instead of a `type`.
@@ -73,6 +93,9 @@ export const stripeClient = (secretKey: string, publishableKey = ''): StripeClie
   const tokens = publishableKey ? new Stripe(publishableKey, options) : sdk;
   return {
     checkout: sdk.checkout,
+    customers: sdk.customers,
+    subscriptions: sdk.subscriptions,
+    billingPortal: sdk.billingPortal,
     webhooks: sdk.webhooks,
     parseEventNotification: sdk.parseEventNotification.bind(sdk),
     v2: {
@@ -122,15 +145,6 @@ export class StripePaymentProvider implements PaymentProvider {
       cancel_url: r.cancelUrl,
       expires_at: Math.floor(expiresAt.getTime() / 1000),
       ...(r.customerEmail ? { customer_email: r.customerEmail } : {}),
-      // Selly's own plan payments get a Stripe invoice (PDF and hosted page) the vendor can keep for accounting.
-      ...(r.kind === 'subscription'
-        ? {
-            invoice_creation: {
-              enabled: true,
-              invoice_data: { description: r.description.slice(0, 250), metadata },
-            },
-          }
-        : {}),
       payment_intent_data: {
         metadata,
         description: r.description.slice(0, 250),
@@ -175,6 +189,105 @@ export class StripePaymentProvider implements PaymentProvider {
       if (e.statusCode === 400 || e.code === 'resource_missing') return;
       throw err;
     }
+  }
+
+  // ------------------------------------------------------------------------------------ billing (Selly's plans)
+
+  async ensureCustomer(v: {
+    vendorId: string;
+    email?: string | undefined;
+    existingId?: string | undefined;
+  }) {
+    if (v.existingId) return { customerId: v.existingId };
+    const customer = await this.client.customers.create(
+      { ...(v.email ? { email: v.email } : {}), metadata: { vendor_id: v.vendorId } },
+      { idempotencyKey: `customer-${v.vendorId}` },
+    );
+    return { customerId: customer.id };
+  }
+
+  async createSubscriptionCheckout(r: SubscriptionCheckoutRequest): Promise<CheckoutCreated> {
+    const expiresAt = clampExpiry(r.expiresAt, this.now());
+    const metadata = {
+      kind: 'subscription',
+      vendor_id: r.vendorId,
+      plan_id: r.planId,
+      months: String(r.months),
+    };
+    const params: Stripe.Checkout.SessionCreateParams = {
+      mode: 'subscription',
+      customer: r.customerId,
+      client_reference_id: r.vendorId,
+      metadata,
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: r.currency.toLowerCase(),
+            unit_amount: r.amount,
+            // A year is one yearly period: Stripe caps interval_count at 3 years, but 12 months reads better as a year.
+            recurring:
+              r.months === 12
+                ? { interval: 'year', interval_count: 1 }
+                : { interval: 'month', interval_count: r.months },
+            product_data: { name: `Selly ${r.planName}`, metadata: { plan_id: r.planId } },
+          },
+        },
+      ],
+      subscription_data: { metadata },
+      allow_promotion_codes: true,
+      success_url: r.successUrl,
+      cancel_url: r.cancelUrl,
+      expires_at: Math.floor(expiresAt.getTime() / 1000),
+    };
+    const session = await this.client.checkout.sessions.create(params, {
+      idempotencyKey: `sub-checkout-${r.reference}`,
+    });
+    if (!session.url) throw new Error('Stripe returned a Checkout Session without a url');
+    return {
+      sessionId: session.id,
+      url: session.url,
+      expiresAt: session.expires_at ? new Date(session.expires_at * 1000) : expiresAt,
+    };
+  }
+
+  async retrieveSubscription(subscriptionId: string): Promise<SubscriptionSnapshot> {
+    return parseSubscription(await this.client.subscriptions.retrieve(subscriptionId));
+  }
+
+  /** The portal configuration core created because the platform had no default one (kept for this process). */
+  private portalConfigurationId: string | undefined;
+
+  async createPortalSession(r: { customerId: string; returnUrl: string }) {
+    const base = { customer: r.customerId, return_url: r.returnUrl };
+    try {
+      const s = await this.client.billingPortal.sessions.create({
+        ...base,
+        ...(this.portalConfigurationId ? { configuration: this.portalConfigurationId } : {}),
+      });
+      return { url: s.url };
+    } catch (err) {
+      // Stripe refuses a session while the account has no default portal configuration (it is created once in the
+      // Dashboard, or here through the API). Create ours, then retry once.
+      if (this.portalConfigurationId || !/configuration/i.test(String((err as Error).message)))
+        throw err;
+    }
+    const configuration = await this.client.billingPortal.configurations.create({
+      business_profile: { headline: 'Selly: manage your plan, payment method and invoices' },
+      default_return_url: r.returnUrl,
+      features: {
+        payment_method_update: { enabled: true },
+        invoice_history: { enabled: true },
+        customer_update: { enabled: true, allowed_updates: ['email', 'name', 'address', 'tax_id'] },
+        subscription_cancel: { enabled: true, mode: 'at_period_end' },
+      },
+    });
+    this.portalConfigurationId = configuration.id;
+    const s = await this.client.billingPortal.sessions.create({
+      ...base,
+      configuration: configuration.id,
+    });
+    return { url: s.url };
   }
 
   async createConnectedAccount(v: {

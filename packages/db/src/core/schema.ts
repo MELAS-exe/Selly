@@ -417,66 +417,79 @@ export const subscriptions = core.table(
     planId: text('plan_id')
       .notNull()
       .references(() => plans.id),
-    // A plan bought to start later: after the trial, or a lower plan from the end of the period.
-    nextPlanId: text('next_plan_id').references(() => plans.id),
-    nextPlanAt: ts('next_plan_at'),
     status: text('status', { enum: ['trialing', 'active', 'grace', 'suspended'] }).notNull(),
-    // Set once, when the vendor starts the free trial.
+    // Set when the vendor starts the free trial. Cleared once a paid Stripe subscription starts.
     trialEndsAt: ts('trial_ends_at'),
     currentPeriodStart: ts('current_period_start').notNull(),
     currentPeriodEnd: ts('current_period_end').notNull(),
     graceEndsAt: ts('grace_ends_at'),
+    // The Stripe Billing subscription (null on the free trial) and the length of one billing period in months.
+    stripeSubscriptionId: text('stripe_subscription_id').unique(),
+    billingMonths: smallint('billing_months'),
+    // The vendor asked to stop at the end of the paid period (Stripe: cancel_at_period_end).
+    cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: ts('updated_at').notNull().defaultNow(),
   },
   (t) => [
+    check(
+      'subscriptions_billing_months',
+      sql`${t.billingMonths} is null or ${t.billingMonths} in (1, 3, 12)`,
+    ),
     index('subscriptions_expiring')
       .on(t.currentPeriodEnd)
       .where(sql`${t.status} in ('trialing', 'active', 'grace')`),
   ],
 );
 
-export const subscriptionPayments = core.table(
-  'subscription_payments',
+/** The Stripe Customer of a vendor on the platform account, created the first time the vendor subscribes. */
+export const billingCustomers = core.table('billing_customers', {
+  id: id(),
+  vendorId: uuid('vendor_id')
+    .notNull()
+    .unique()
+    .references(() => vendors.id),
+  provider: text('provider', { enum: ['stripe', 'fake'] }).notNull(),
+  stripeCustomerId: text('stripe_customer_id').notNull().unique(),
+  createdAt: createdAt(),
+});
+
+/**
+ * Paid and failed invoices of the vendor's Stripe subscription, built from invoice.paid and invoice.payment_failed.
+ * One row per Stripe invoice: a failed invoice that is paid later becomes paid.
+ */
+export const subscriptionInvoices = core.table(
+  'subscription_invoices',
   {
     id: id(),
     vendorId: uuid('vendor_id')
       .notNull()
       .references(() => vendors.id),
-    // Null until the first payment of a vendor who never had a subscription creates one.
     subscriptionId: uuid('subscription_id').references(() => subscriptions.id),
+    provider: text('provider', { enum: ['stripe', 'fake'] }).notNull(),
+    stripeInvoiceId: text('stripe_invoice_id').notNull().unique(),
     planId: text('plan_id')
       .notNull()
       .references(() => plans.id),
     months: smallint('months').notNull(),
-    listPrice: num('list_price').notNull(),
-    credit: num('credit').notNull().default(0),
+    status: text('status', { enum: ['paid', 'failed'] }).notNull(),
+    // Before discounts and tax (the plan price), and what was actually charged.
+    subtotal: num('subtotal').notNull(),
     amount: num('amount').notNull(),
     currency: currencyCode('currency').notNull(),
-    provider: text('provider', { enum: ['stripe', 'fake'] }).notNull(),
-    providerSessionId: text('provider_session_id').notNull(),
-    providerPaymentIntentId: text('provider_payment_intent_id'),
-    checkoutUrl: text('checkout_url').notNull(),
-    status: paymentStatus('status').notNull().default('pending'),
-    expiresAt: ts('expires_at').notNull(),
-    paidAt: ts('paid_at'),
-    // The period this payment covers: projected when the checkout is made, final when it is paid.
+    hostedInvoiceUrl: text('hosted_invoice_url'),
+    invoicePdf: text('invoice_pdf'),
     periodStart: ts('period_start'),
     periodEnd: ts('period_end'),
+    paidAt: ts('paid_at'),
     createdAt: createdAt(),
   },
   (t) => [
-    currencyCheck('sub_payments_currency_format', t.currency),
-    check('sub_payments_months', sql`${t.months} in (1, 3, 12)`),
-    check('sub_payments_amount', sql`${t.amount} >= 0`),
-    unique('sub_payments_provider_session').on(t.provider, t.providerSessionId),
-    index('subscription_payments_by_vendor').on(t.vendorId, t.createdAt.desc()),
-    index('subscription_payments_pending_expiry')
-      .on(t.expiresAt)
-      .where(sql`${t.status} = 'pending'`),
+    currencyCheck('sub_invoices_currency_format', t.currency),
+    check('sub_invoices_months', sql`${t.months} in (1, 3, 12)`),
+    index('subscription_invoices_by_vendor').on(t.vendorId, t.createdAt.desc()),
   ],
 );
-
 export const usageCounters = core.table(
   'usage_counters',
   {

@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Verify before finishing",
+      "trigger": "UserPromptSubmit",
+      "description": "Reminds the agent to run lint, typecheck and tests before declaring work done",
+      "action": {
+        "type": "agent",
+        "prompt": "Project rule (.kiro/steering/product.md): before reporting work as done, run `pnpm exec biome check .`, `pnpm typecheck` and `pnpm test`, and report anything you could not run. Money is integer minor units. Payments are Stripe only, sign-in is email and password."
+      }
+    }
+  ]
+}

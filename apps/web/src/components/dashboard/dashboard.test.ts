@@ -10,7 +10,14 @@ import {
   orderBadge,
   setDashboardLang,
 } from './format';
-import type { Page, Vendor, VendorOrder, VendorProduct } from './types';
+import type {
+  Page,
+  SubscriptionPayment,
+  SubscriptionView,
+  Vendor,
+  VendorOrder,
+  VendorProduct,
+} from './types';
 
 describe('labels', () => {
   it('puts a refund to make before the order status', () => {
@@ -103,6 +110,42 @@ describe('demo shop', () => {
     expect(v.settings.alerts.web_push).toBe(true);
   });
 
+  it('shows a Stripe subscription with its invoices, and subscribes through a checkout URL', async () => {
+    const v = await demoRequest<SubscriptionView>('/vendors/me/subscription');
+    expect(v.subscription).toMatchObject({
+      managed: true,
+      billing_months: 1,
+      cancel_at_period_end: false,
+    });
+    expect(v.actions).toEqual(['manage']);
+    const before = await demoRequest<Page<SubscriptionPayment>>(
+      '/vendors/me/subscription/payments',
+    );
+    expect(before.data[0]).toMatchObject({
+      status: 'paid',
+      list_price: { amount: 2900, currency: 'USD' },
+      invoice_url: expect.stringMatching(/^https:/),
+      invoice_pdf: expect.stringMatching(/^https:/),
+    });
+
+    const res = await demoRequest<{ checkout_url: string }>('/vendors/me/subscription/checkout', {
+      method: 'POST',
+      body: { plan_id: 'business', months: 3 },
+    });
+    expect(Object.keys(res)).toEqual(['checkout_url']);
+    const after = await demoRequest<Page<SubscriptionPayment>>('/vendors/me/subscription/payments');
+    expect(after.data).toHaveLength(before.data.length + 1);
+    expect(after.data[0]).toMatchObject({ plan_id: 'business', months: 3 });
+    await expect(
+      demoRequest('/vendors/me/subscription/checkout', {
+        method: 'POST',
+        body: { plan_id: 'gold', months: 1 },
+      }),
+    ).rejects.toMatchObject({ problem: { code: 'VALIDATION_FAILED' } });
+    expect(
+      await demoRequest<{ url: string }>('/vendors/me/subscription/portal', { method: 'POST' }),
+    ).toHaveProperty('url');
+  });
   it('answers the chart with one point a day, today last', async () => {
     const m = await demoRequest<{ series: { date: string }[] }>(
       '/vendors/dashboard/metrics?period=7d',

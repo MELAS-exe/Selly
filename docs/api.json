@@ -2491,7 +2491,7 @@
         ],
         "operationId": "getSubscription",
         "summary": "Plan, status, period and usage",
-        "description": "`actions` lists what the vendor may do now: `start_trial` (no subscription, and this account email never had a trial), `renew` (buy the plan in force, or any plan when there is no subscription), `resume` (suspended: any plan, from now), `upgrade`, and `downgrade` (in the last 7 days, in grace, when suspended, or during an unpaid trial). While a plan is booked (`next_plan_id`), only `renew` or `resume` is offered. `trial` stays true until the trial ends, even once the vendor has paid for what follows.",
+        "description": "`actions` lists what the vendor may do now: `start_trial` (no subscription, and this account email never had a trial), `subscribe` (buy a plan through Stripe Checkout: no subscription yet, an unpaid trial, or an ended subscription) and `manage` (a Stripe subscription exists: open the Customer Portal to change plan, payment method or cancel). `trial` stays true until the trial ends. `status` follows Stripe: `active` while invoices are paid, `grace` for 7 days after a failed payment (Stripe keeps retrying), `suspended` when the subscription ended or the grace period passed. With `cancel_at_period_end` the plan stops at `current_period_end`.",
         "security": [
           {
             "vendorSession": []
@@ -2511,12 +2511,14 @@
                     "value": {
                       "subscription": {
                         "plan_id": "pro",
-                        "next_plan_id": null,
                         "status": "trialing",
                         "trial": true,
                         "current_period_start": "2026-11-10T09:00:00Z",
                         "current_period_end": "2026-11-24T09:00:00Z",
-                        "grace_ends_at": null
+                        "grace_ends_at": null,
+                        "managed": false,
+                        "billing_months": null,
+                        "cancel_at_period_end": false
                       },
                       "plan": {
                         "id": "pro",
@@ -2582,9 +2584,7 @@
                         }
                       },
                       "actions": [
-                        "renew",
-                        "upgrade",
-                        "downgrade"
+                        "subscribe"
                       ]
                     }
                   },
@@ -2614,7 +2614,7 @@
                       },
                       "actions": [
                         "start_trial",
-                        "renew"
+                        "subscribe"
                       ]
                     }
                   },
@@ -2623,12 +2623,14 @@
                     "value": {
                       "subscription": {
                         "plan_id": "pro",
-                        "next_plan_id": null,
                         "status": "grace",
                         "trial": false,
                         "current_period_start": "2026-10-17T09:00:00Z",
                         "current_period_end": "2026-11-17T09:00:00Z",
-                        "grace_ends_at": "2026-11-24T09:00:00Z"
+                        "grace_ends_at": "2026-11-24T09:00:00Z",
+                        "managed": false,
+                        "billing_months": null,
+                        "cancel_at_period_end": false
                       },
                       "plan": {
                         "id": "pro",
@@ -2694,9 +2696,7 @@
                         }
                       },
                       "actions": [
-                        "renew",
-                        "upgrade",
-                        "downgrade"
+                        "subscribe"
                       ]
                     }
                   }
@@ -2747,12 +2747,14 @@
                 "example": {
                   "subscription": {
                     "plan_id": "pro",
-                    "next_plan_id": null,
                     "status": "trialing",
                     "trial": true,
                     "current_period_start": "2026-11-10T09:00:00Z",
                     "current_period_end": "2026-11-24T09:00:00Z",
-                    "grace_ends_at": null
+                    "grace_ends_at": null,
+                    "managed": false,
+                    "billing_months": null,
+                    "cancel_at_period_end": false
                   },
                   "plan": {
                     "id": "pro",
@@ -2818,9 +2820,7 @@
                     }
                   },
                   "actions": [
-                    "renew",
-                    "upgrade",
-                    "downgrade"
+                    "subscribe"
                   ]
                 }
               }
@@ -10263,13 +10263,13 @@
           "Subscription"
         ],
         "operationId": "createSubscriptionCheckout",
-        "summary": "Pay for a plan with Stripe Checkout",
+        "summary": "Subscribe to a plan with Stripe Checkout",
         "security": [
           {
             "vendorSession": []
           }
         ],
-        "description": "Prices from the plan table, in the platform currency (`PLATFORM_CURRENCY`). On an upgrade while active, `credit = floor(current monthly price x remaining paid days / 30)` is subtracted; free trial days are not credited. A lower plan is allowed only in the grace period, when suspended, or in the last 7 days (then it starts when the period ends), and only if the shop fits in it (`PLAN_LIMIT_REACHED`). During an unpaid trial any plan can be bought and starts when the trial ends. While a plan is booked, only that plan can be bought (422). It is a one-time Checkout payment for the period, charged to the platform account; an earlier pending payment is cancelled. The Checkout Session is valid for 60 minutes. A repeat with the same `Idempotency-Key` returns the same payment. Allows 10 requests a minute.",
+        "description": "Creates a Stripe Checkout Session in `subscription` mode on the platform account, for the plan and period (1, 3 or 12 months) at its price from the plan table, in the plan currency. The Stripe Customer of the vendor is created on the first call. Stripe then bills every period, retries a declined card and sends the invoices; the vendor manages all of it from the Customer Portal. Promotion codes are accepted on the Checkout page. The session is valid for 60 minutes. A repeat with the same `Idempotency-Key` returns the same URL. A vendor whose Stripe subscription is still running gets 409 `ALREADY_SUBSCRIBED`: use the portal. Allows 10 requests a minute.",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -10291,37 +10291,14 @@
         },
         "responses": {
           "201": {
-            "description": "The payment, with its Stripe Checkout URL.",
+            "description": "The Stripe Checkout URL. Send the browser there; Stripe returns it to `/app/billing?paid=1`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SubscriptionPayment"
+                  "$ref": "#/components/schemas/SubscriptionCheckout"
                 },
                 "example": {
-                  "id": "0193a911-aaaa-7bbb-8ccc-ddddeeee0001",
-                  "status": "pending",
-                  "plan_id": "pro",
-                  "months": 3,
-                  "list_price": {
-                    "amount": 8265,
-                    "currency": "USD"
-                  },
-                  "credit": {
-                    "amount": 0,
-                    "currency": "USD"
-                  },
-                  "amount": {
-                    "amount": 8265,
-                    "currency": "USD"
-                  },
-                  "checkout_url": "https://checkout.stripe.com/c/pay/cs_test_b4C5d6",
-                  "expires_at": "2026-11-17T10:40:00Z",
-                  "created_at": "2026-11-17T09:40:00Z",
-                  "covers": {
-                    "from": "2026-11-24T09:00:00Z",
-                    "to": "2027-02-24T09:00:00Z"
-                  },
-                  "paid_at": null
+                  "checkout_url": "https://checkout.stripe.com/c/pay/cs_test_b4C5d6"
                 }
               }
             }
@@ -10336,18 +10313,18 @@
             "$ref": "#/components/responses/NotFoundNoShop"
           },
           "409": {
-            "description": "Downgrade not allowed yet, or the shop does not fit in the lower plan",
+            "description": "A subscription is already running",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 },
                 "example": {
-                  "type": "https://app.selly.example/problems/downgrade-not-allowed-yet",
-                  "title": "Downgrade not allowed yet",
+                  "type": "https://app.selly.example/problems/already-subscribed",
+                  "title": "Already subscribed",
                   "status": 409,
-                  "code": "DOWNGRADE_NOT_ALLOWED_YET",
-                  "detail": "You can switch to a lower plan in the last 7 days of the period.",
+                  "code": "ALREADY_SUBSCRIBED",
+                  "detail": "This shop already has a subscription. Change plan, payment method or cancel from \"Manage billing\".",
                   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
                 }
               }
@@ -10386,7 +10363,7 @@
           "Subscription"
         ],
         "operationId": "listSubscriptionPayments",
-        "summary": "Subscription payments, newest first",
+        "summary": "Subscription invoices, newest first",
         "security": [
           {
             "vendorSession": []
@@ -10402,7 +10379,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of payments.",
+            "description": "A page of invoices.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10419,22 +10396,18 @@
                         "amount": 8265,
                         "currency": "USD"
                       },
-                      "credit": {
-                        "amount": 0,
-                        "currency": "USD"
-                      },
                       "amount": {
                         "amount": 8265,
                         "currency": "USD"
                       },
-                      "checkout_url": null,
-                      "expires_at": "2026-11-17T10:40:00Z",
                       "created_at": "2026-11-17T09:40:00Z",
                       "covers": {
-                        "from": "2026-11-24T09:00:00Z",
-                        "to": "2027-02-24T09:00:00Z"
+                        "from": "2026-11-17T09:40:00Z",
+                        "to": "2027-02-17T09:40:00Z"
                       },
-                      "paid_at": "2026-11-17T09:44:10Z"
+                      "paid_at": "2026-11-17T09:40:05Z",
+                      "invoice_url": "https://invoice.stripe.com/i/acct_1Qx/test_YWNjdF8x",
+                      "invoice_pdf": "https://pay.stripe.com/invoice/acct_1Qx/test_YWNjdF8x/pdf"
                     }
                   ],
                   "next_cursor": null
@@ -10463,7 +10436,7 @@
             "vendorSession": []
           }
         ],
-        "description": "Poll it after returning from Stripe (`/app/billing?paid=1`) until `status` is `paid`.",
+        "description": "One invoice, with Stripe's hosted page and PDF links.",
         "parameters": [
           {
             "name": "id",
@@ -10485,29 +10458,25 @@
                 },
                 "example": {
                   "id": "0193a911-aaaa-7bbb-8ccc-ddddeeee0001",
-                  "status": "pending",
+                  "status": "paid",
                   "plan_id": "pro",
                   "months": 3,
                   "list_price": {
                     "amount": 8265,
                     "currency": "USD"
                   },
-                  "credit": {
-                    "amount": 0,
-                    "currency": "USD"
-                  },
                   "amount": {
                     "amount": 8265,
                     "currency": "USD"
                   },
-                  "checkout_url": "https://checkout.stripe.com/c/pay/cs_test_b4C5d6",
-                  "expires_at": "2026-11-17T10:40:00Z",
                   "created_at": "2026-11-17T09:40:00Z",
                   "covers": {
-                    "from": "2026-11-24T09:00:00Z",
-                    "to": "2027-02-24T09:00:00Z"
+                    "from": "2026-11-17T09:40:00Z",
+                    "to": "2027-02-17T09:40:00Z"
                   },
-                  "paid_at": null
+                  "paid_at": "2026-11-17T09:40:05Z",
+                  "invoice_url": "https://invoice.stripe.com/i/acct_1Qx/test_YWNjdF8x",
+                  "invoice_pdf": "https://pay.stripe.com/invoice/acct_1Qx/test_YWNjdF8x/pdf"
                 }
               }
             }
@@ -10828,6 +10797,66 @@
                   "status": 404,
                   "code": "NOT_FOUND",
                   "detail": "No such checkout session.",
+                  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vendors/me/subscription/portal": {
+      "post": {
+        "tags": [
+          "Subscription"
+        ],
+        "operationId": "createBillingPortalSession",
+        "summary": "Open the Stripe Customer Portal",
+        "security": [
+          {
+            "vendorSession": []
+          }
+        ],
+        "description": "Needs a step-up. Returns a short-lived Stripe Customer Portal URL where the vendor changes the payment method, cancels at the end of the period, resumes a cancellation and downloads invoices. 404 until the vendor has a billing account (the first Checkout creates it). Stripe returns the browser to `/app/billing`. Allows 10 requests a minute.",
+        "responses": {
+          "200": {
+            "description": "The portal link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StripeLink"
+                },
+                "example": {
+                  "url": "https://billing.stripe.com/p/session/test_YWNjdF8xUXg"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StepUpRequired"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundNoShop"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "Payment unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "https://app.selly.example/problems/payment-unavailable",
+                  "title": "Payment unavailable",
+                  "status": 503,
+                  "code": "PAYMENT_UNAVAILABLE",
+                  "detail": "The payment page could not be created. Try again in a few minutes.",
                   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
                 }
               }
@@ -12984,16 +13013,6 @@
           "plan_id": {
             "$ref": "#/components/schemas/PlanId"
           },
-          "next_plan_id": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/PlanId"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "status": {
             "type": "string",
             "enum": [
@@ -13024,16 +13043,42 @@
                 "type": "null"
               }
             ]
+          },
+          "managed": {
+            "type": "boolean",
+            "description": "True when a Stripe Billing subscription pays for the plan (then change it from the Customer Portal)."
+          },
+          "billing_months": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "enum": [
+                  1,
+                  3,
+                  12
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Months in one billing period of the Stripe subscription; null on the free trial."
+          },
+          "cancel_at_period_end": {
+            "type": "boolean",
+            "description": "The vendor cancelled in the portal: the plan stops at `current_period_end`."
           }
         },
         "required": [
           "plan_id",
-          "next_plan_id",
           "status",
           "trial",
           "current_period_start",
           "current_period_end",
-          "grace_ends_at"
+          "grace_ends_at",
+          "managed",
+          "billing_months",
+          "cancel_at_period_end"
         ],
         "additionalProperties": false
       },
@@ -13130,10 +13175,8 @@
               "type": "string",
               "enum": [
                 "start_trial",
-                "renew",
-                "upgrade",
-                "downgrade",
-                "resume"
+                "subscribe",
+                "manage"
               ]
             }
           }
@@ -16565,13 +16608,18 @@
       },
       "SubscriptionPayment": {
         "type": "object",
+        "description": "One Stripe invoice of the subscription, from `invoice.paid` or `invoice.payment_failed`. A failed invoice that Stripe collects later becomes `paid`.",
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid"
           },
           "status": {
-            "$ref": "#/components/schemas/PaymentStatus"
+            "type": "string",
+            "enum": [
+              "paid",
+              "failed"
+            ]
           },
           "plan_id": {
             "$ref": "#/components/schemas/PlanId"
@@ -16585,30 +16633,12 @@
             ]
           },
           "list_price": {
-            "$ref": "#/components/schemas/Money"
-          },
-          "credit": {
-            "$ref": "#/components/schemas/Money"
+            "$ref": "#/components/schemas/Money",
+            "description": "The plan price for the period, before discounts and tax."
           },
           "amount": {
             "$ref": "#/components/schemas/Money",
-            "description": "`list_price - credit`: what Stripe Checkout charges."
-          },
-          "checkout_url": {
-            "oneOf": [
-              {
-                "type": "string",
-                "format": "uri",
-                "description": "Stripe Checkout URL, only while the session can still be paid."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time"
+            "description": "What Stripe charged (`amount_paid`), or what is due while `failed`."
           },
           "created_at": {
             "type": "string",
@@ -16642,6 +16672,30 @@
                 "type": "null"
               }
             ]
+          },
+          "invoice_url": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "description": "Stripe hosted invoice page."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoice_pdf": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "uri",
+                "description": "Stripe invoice PDF."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -16650,13 +16704,12 @@
           "plan_id",
           "months",
           "list_price",
-          "credit",
           "amount",
-          "checkout_url",
-          "expires_at",
           "created_at",
           "covers",
-          "paid_at"
+          "paid_at",
+          "invoice_url",
+          "invoice_pdf"
         ],
         "additionalProperties": false
       },
@@ -16797,6 +16850,19 @@
         "required": [
           "received",
           "duplicate"
+        ],
+        "additionalProperties": false
+      },
+      "SubscriptionCheckout": {
+        "type": "object",
+        "properties": {
+          "checkout_url": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "checkout_url"
         ],
         "additionalProperties": false
       }

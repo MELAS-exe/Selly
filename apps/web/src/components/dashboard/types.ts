@@ -180,23 +180,25 @@ export interface SubscriptionView {
   subscription: SubscriptionState | null;
   plan: Plan | null;
   usage: { products: Usage; agent_turns: Usage; drafts: Usage };
-  actions: ('start_trial' | 'renew' | 'upgrade' | 'downgrade' | 'resume')[];
+  actions: ('start_trial' | 'subscribe' | 'manage')[];
 }
 
-/** One payment of the plan, through Stripe Checkout (GET /vendors/me/subscription/payments). */
+/** One Stripe invoice of the plan (GET /vendors/me/subscription/payments). */
 export interface SubscriptionPayment {
   id: string;
-  status: 'pending' | 'paid' | 'expired' | 'cancelled';
+  status: 'paid' | 'failed';
   plan_id: PlanId;
   months: number;
+  /** The plan price for the period, before discounts and tax. */
   list_price: Money;
-  credit: Money;
+  /** What Stripe charged. */
   amount: Money;
-  checkout_url: string | null;
   created_at: string;
   paid_at: string | null;
-  period_start: string;
-  period_end: string;
+  covers: { from: string; to: string };
+  /** Stripe's hosted invoice page and PDF. */
+  invoice_url: string | null;
+  invoice_pdf: string | null;
 }
 
 export type DashboardPeriod = 'today' | '7d' | '30d' | 'year';

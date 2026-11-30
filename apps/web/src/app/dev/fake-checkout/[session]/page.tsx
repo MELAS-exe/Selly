@@ -5,6 +5,7 @@ import { use, useEffect, useState } from 'react';
 import { buttonStyle, DevShell } from '../../dev-shell';
 
 interface FakeSession {
+  kind: 'order' | 'subscription';
   status: 'open' | 'paid' | 'expired';
   amount: number;
   currency: string;
@@ -51,11 +52,20 @@ export default function Page({ params }: { params: Promise<{ session: string }> 
     <DevShell title={s.description}>
       <p style={{ fontSize: 32, margin: '0 0 20px', fontWeight: 600 }}>
         {formatMoney(s.amount, s.currency)}
+        {s.kind === 'subscription' && (
+          <span style={{ fontSize: 14, fontWeight: 400 }}> per billing period</span>
+        )}
       </p>
       {s.status === 'open' ? (
         <>
           <button type="button" style={buttonStyle} disabled={busy} onClick={pay}>
-            {busy ? 'Paying...' : 'Pay now (test)'}
+            {busy
+              ? s.kind === 'subscription'
+                ? 'Subscribing...'
+                : 'Paying...'
+              : s.kind === 'subscription'
+                ? 'Subscribe (test)'
+                : 'Pay now (test)'}
           </button>
           <p style={{ textAlign: 'center', marginTop: 12 }}>
             <a href={s.cancel_url}>Cancel</a>

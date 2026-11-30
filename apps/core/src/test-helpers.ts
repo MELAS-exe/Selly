@@ -11,6 +11,7 @@ import { type Context, type Database, silentLogger } from './context';
 import type { EmailMessage } from './modules/events/email';
 import { MemoryObjectStore } from './modules/media/storage';
 import { FakePaymentProvider } from './modules/payments/fake';
+import { FakeBilling } from './modules/payments/fake-billing';
 import type { PaymentProvider } from './modules/payments/provider';
 import { reconcileOnce } from './modules/payments/service';
 import { type StripeClient, StripePaymentProvider } from './modules/payments/stripe';
@@ -103,6 +104,15 @@ export class FakeStripeClient implements StripeClient {
   failNextCreate = false;
   private n = 0;
   private readonly sdk = new Stripe('sk_test_unused');
+  /** Stripe Billing: the subscriptions Checkout started and what happens to them. */
+  readonly billing: FakeBilling;
+  /** Test switch: Stripe refuses a portal session without a configuration, like a platform that has none saved. */
+  portalNeedsConfiguration = false;
+  readonly portalConfigurations: unknown[] = [];
+
+  constructor(now: () => Date = () => new Date()) {
+    this.billing = new FakeBilling(now, 'test');
+  }
 
   callsTo(method: string) {
     return this.calls.filter((c) => c.method === method);
@@ -152,6 +162,40 @@ export class FakeStripeClient implements StripeClient {
           throw Object.assign(new Error('Session is not open'), { statusCode: 400 });
         s.status = 'expired';
         return {};
+      },
+    },
+  };
+
+  readonly customers = {
+    create: async (params: Stripe.CustomerCreateParams, options?: Stripe.RequestOptions) => {
+      this.calls.push({ method: 'customers.create', params, options });
+      return { id: `cus_test_${++this.n}` };
+    },
+  };
+
+  readonly subscriptions = {
+    retrieve: async (id: string) => {
+      this.calls.push({ method: 'subscriptions.retrieve', params: id });
+      return this.billing.object(id) as unknown as Stripe.Subscription;
+    },
+  };
+
+  readonly billingPortal = {
+    sessions: {
+      create: async (params: Stripe.BillingPortal.SessionCreateParams) => {
+        this.calls.push({ method: 'billingPortal.sessions.create', params });
+        if (this.portalNeedsConfiguration && !params.configuration)
+          throw new Error(
+            'No configuration provided and your test mode default configuration has not been created.',
+          );
+        return { url: `https://billing.stripe.test/p/session/${params.customer}` };
+      },
+    },
+    configurations: {
+      create: async (params: Stripe.BillingPortal.ConfigurationCreateParams) => {
+        this.calls.push({ method: 'billingPortal.configurations.create', params });
+        this.portalConfigurations.push(params);
+        return { id: `bpc_test_${++this.n}` };
       },
     },
   };
@@ -214,6 +258,24 @@ export class FakeStripeClient implements StripeClient {
     const s = this.sessions.get(id) as StoredSession;
     s.status = 'complete';
     s.paymentStatus = 'paid';
+  }
+
+  /** The vendor pays a subscription Checkout Session: the subscription starts. Returns the webhook events. */
+  startSubscription(sessionId: string) {
+    const s = this.sessions.get(sessionId) as StoredSession;
+    const price = s.params.line_items?.[0]?.price_data;
+    const m = s.params.metadata ?? {};
+    s.status = 'complete';
+    s.paymentStatus = 'paid';
+    return this.billing.start({
+      sessionId,
+      customer: s.params.customer as string,
+      vendorId: m.vendor_id as string,
+      planId: m.plan_id as string,
+      months: Number(m.months),
+      amount: price?.unit_amount as number,
+      currency: (price?.currency as string).toUpperCase(),
+    });
   }
 
   /** What Stripe tells a platform when onboarding finishes (or breaks). */
@@ -307,7 +369,7 @@ export async function createTestApp(
       : {}),
     ...env,
   } as NodeJS.ProcessEnv);
-  const stripe = opts.stripe ? new FakeStripeClient() : null;
+  const stripe = opts.stripe ? new FakeStripeClient(clock.now) : null;
   const fake = opts.stripe ? null : new FakePaymentProvider(config.APP_BASE_URL, clock.now);
   const payments: PaymentProvider = stripe
     ? new StripePaymentProvider(

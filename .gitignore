@@ -12,3 +12,6 @@ coverage/
 
 # Local leftovers of the demo shop (apps/core/scripts/demo-shop.mts)
 .demo-shop/
+
+# Local run state: logs and throwaway scripts (screenshots, live checks)
+.run/

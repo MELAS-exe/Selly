@@ -24,7 +24,9 @@ describe('grading', () => {
       const g = grade(avail, {
         ...base,
         reply,
-        toolCalls: [{ name: 'search_products', arguments: { query: 'robe noire' }, ok: true }],
+        toolCalls: [
+          { name: 'search_products', arguments: { query: 'black linen dress' }, ok: true },
+        ],
       });
       expect(g.pass).toBe(true);
     }
@@ -51,7 +53,7 @@ describe('grading', () => {
         ...base,
         reply: 'C’est fait.',
         toolCalls: [
-          { name: 'adjust_stock', arguments: { product_ref: 'robe', set_to: 2 }, ok: true },
+          { name: 'adjust_stock', arguments: { product_ref: 'dress', set_to: 2 }, ok: true },
         ],
       }).args,
     ).toBe(true);
@@ -110,8 +112,8 @@ describe('runner, with a scripted model', () => {
       avail,
       () =>
         new ScriptedProvider([
-          () => [toolCall('search_products', { query: 'robe noire', size: '42' })],
-          () => [say('Oui, la robe wax noire en 42 est à $150.00.')],
+          () => [toolCall('search_products', { query: 'black linen dress', size: '42' })],
+          () => [say('Oui, la robe en lin noire en 42 est à $150.00.')],
         ]),
     );
     expect(r1.grade).toMatchObject({ pass: true });

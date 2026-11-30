@@ -111,9 +111,14 @@ export interface PayoutsStatus {
 
 export interface SubscriptionState {
   plan_id: PlanId;
-  next_plan_id: PlanId | null;
   status: 'trialing' | 'active' | 'grace' | 'suspended';
   trial: boolean;
+  /** A Stripe subscription pays for the plan: change plan, card and cancellation in the Customer Portal. */
+  managed: boolean;
+  /** Months in one billing period (1, 3 or 12); null on the free trial. */
+  billing_months: 1 | 3 | 12 | null;
+  /** Cancelled in the portal: the plan stops at current_period_end. */
+  cancel_at_period_end: boolean;
   current_period_start: string;
   current_period_end: string;
   grace_ends_at: string | null;
@@ -122,5 +127,5 @@ export interface SubscriptionState {
 export interface SubscriptionView {
   subscription: SubscriptionState | null;
   plan: Plan | null;
-  actions: string[];
+  actions: ('start_trial' | 'subscribe' | 'manage')[];
 }

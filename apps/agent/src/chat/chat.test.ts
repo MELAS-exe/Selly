@@ -48,30 +48,30 @@ describe('a customer turn', () => {
   it('accepts with 202, searches the catalog and replies with a product card', async () => {
     const { openChat, send, history, llm } = setup();
     llm.push(
-      () => [toolCall('search_products', { query: 'robe noire', size: '42' })],
+      () => [toolCall('search_products', { query: 'black dress', size: '42' })],
       () => [
         say(
-          'Yes, the black wax dress comes in 42, 2 left. It costs $150.00.\nButtons: Order | Other sizes',
+          'Yes, the black linen dress comes in 42, 2 left. It costs $150.00.\nButtons: Order | Other sizes',
         ),
       ],
     );
     const { token } = await openChat();
-    const res = await send(token, 'Robe noire en 42 dispo ?');
+    const res = await send(token, 'Black dress in 42 available?');
     expect(res.statusCode).toBe(202);
     expect(res.json()).toMatchObject({
       author: 'customer',
       status: 'accepted',
-      text: 'Robe noire en 42 dispo ?',
+      text: 'Black dress in 42 available?',
     });
 
     const msgs = await history(token);
     const reply = msgs.at(-1);
     expect(reply?.author).toBe('agent');
-    expect(reply?.text).toBe('Yes, the black wax dress comes in 42, 2 left. It costs $150.00.');
+    expect(reply?.text).toBe('Yes, the black linen dress comes in 42, 2 left. It costs $150.00.');
     expect(reply?.quick_replies.map((q) => q.label)).toEqual(['Order', 'Other sizes']);
     expect(reply?.cards[0]).toMatchObject({
       type: 'product',
-      title: 'Robe wax noire',
+      title: 'Black linen dress',
       price: { amount: 15000, currency: 'USD' },
     });
     expect(msgs.find((m) => m.author === 'customer')?.status).toBe('processed');
@@ -187,7 +187,7 @@ describe('a customer turn', () => {
 
   it('quotes, creates the order after a yes, and confirms the payment from core', async () => {
     const { openChat, send, history, llm, core, postEvent } = setup();
-    const variant = variantOf(core, 'robe-wax-noire', '42');
+    const variant = variantOf(core, 'black-linen-dress', '42');
     const items = [{ variant_id: variant, quantity: 1 }];
     const delivery = { method: 'delivery', zone_id: 'city-center' };
     llm.push(
@@ -257,7 +257,7 @@ describe('a customer turn', () => {
 
   it('refuses create_order without a matching quote', async () => {
     const { openChat, send, llm, core } = setup();
-    const items = [{ variant_id: variantOf(core, 'robe-wax-noire', '42'), quantity: 1 }];
+    const items = [{ variant_id: variantOf(core, 'black-linen-dress', '42'), quantity: 1 }];
     llm.push(
       () => [
         toolCall('create_order', {
@@ -276,7 +276,7 @@ describe('a customer turn', () => {
 
   it('creates the order when the address comes with the « oui », without a second quote', async () => {
     const { openChat, send, llm, core } = setup();
-    const items = [{ variant_id: variantOf(core, 'robe-wax-noire', '42'), quantity: 1 }];
+    const items = [{ variant_id: variantOf(core, 'black-linen-dress', '42'), quantity: 1 }];
     const customer = { display_name: 'Alex', phone_e164: '+14155550123' };
     llm.push(
       () => [
@@ -316,7 +316,7 @@ describe('a customer turn', () => {
 
   it('caps a discount at the vendor limit, whatever the model asks', async () => {
     const { openChat, send, llm, core } = setup();
-    const items = [{ variant_id: variantOf(core, 'boubou-bazin-bleu'), quantity: 1 }];
+    const items = [{ variant_id: variantOf(core, 'blue-wool-coat'), quantity: 1 }];
     llm.push(
       () => [toolCall('quote_cart', { items, delivery: { method: 'pickup' }, discount_pct: 50 })],
       () => [say('I can do $315.00 at best.')],
@@ -407,7 +407,7 @@ describe('handoff and the vendor inbox', () => {
   it('lets the vendor show products and make the order, which the customer pays from the chat', async () => {
     const { app, openChat, history, core, vendorHeaders } = setup();
     const { token, conversationId } = await openChat();
-    const robe = core.products.find((p) => p.slug === 'robe-wax-noire');
+    const dress = core.products.find((p) => p.slug === 'black-linen-dress');
     const url = (path: string) => `/api/v1/conversations/${conversationId}/${path}`;
 
     // A product card, with or without words.
@@ -415,23 +415,23 @@ describe('handoff and the vendor inbox', () => {
       method: 'POST',
       url: url('messages'),
       headers: vendorHeaders,
-      payload: { client_message_id: 'vendor-card-01', product_ids: [robe?.id] },
+      payload: { client_message_id: 'vendor-card-01', product_ids: [dress?.id] },
     });
     expect(shown.statusCode).toBe(201);
     expect((await history(token)).at(-1)).toMatchObject({
       author: 'vendor',
-      cards: [{ type: 'product', product_id: robe?.id, title: 'Robe wax noire' }],
+      cards: [{ type: 'product', product_id: dress?.id, title: 'Black linen dress' }],
     });
 
     // A proposed cart: the customer completes it (quantities, delivery, details) in the shop's cart.
-    const variant42 = variantOf(core, 'robe-wax-noire', '42');
+    const variant42 = variantOf(core, 'black-linen-dress', '42');
     const proposed = await app.inject({
       method: 'POST',
       url: url('messages'),
       headers: vendorHeaders,
       payload: {
         client_message_id: 'vendor-cart-01',
-        cart: [{ product_id: robe?.id, variant_id: variant42 }],
+        cart: [{ product_id: dress?.id, variant_id: variant42 }],
       },
     });
     expect(proposed.statusCode).toBe(201);
@@ -441,7 +441,7 @@ describe('handoff and the vendor inbox', () => {
         {
           type: 'cart',
           lines: [
-            { variant_id: variant42, product_slug: 'robe-wax-noire', options: { size: '42' } },
+            { variant_id: variant42, product_slug: 'black-linen-dress', options: { size: '42' } },
           ],
         },
       ],
@@ -452,7 +452,7 @@ describe('handoff and the vendor inbox', () => {
       headers: vendorHeaders,
       payload: {
         client_message_id: 'vendor-cart-02',
-        cart: [{ product_id: robe?.id, variant_id: uuidv7() }],
+        cart: [{ product_id: dress?.id, variant_id: uuidv7() }],
       },
     });
     expect(foreign.statusCode).toBe(422);

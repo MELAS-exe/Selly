@@ -281,7 +281,16 @@ export function Payouts() {
 }
 
 /** Asks for the password again (POST /auth/step-up): sensitive changes need a check from the last few minutes. */
-function StepUpModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export function StepUpModal({
+  onClose,
+  onDone,
+  reason,
+}: {
+  onClose: () => void;
+  onDone: () => void;
+  /** Why the check is needed, in the page's two languages (default: payouts). */
+  reason?: string;
+}) {
   const t = useT();
   const { request } = useDashboard();
   const [password, setPassword] = useState('');
@@ -305,10 +314,11 @@ function StepUpModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
     <Modal title={t('Confirmez votre mot de passe', 'Confirm your password')} onClose={onClose}>
       <form onSubmit={submit}>
         <p className="modal-copy">
-          {t(
-            'Pour configurer vos versements, confirmez d’abord que c’est bien vous.',
-            'To set up payouts, first confirm it is you.',
-          )}
+          {reason ??
+            t(
+              'Pour configurer vos versements, confirmez d’abord que c’est bien vous.',
+              'To set up payouts, first confirm it is you.',
+            )}
         </p>
         <label className="form-label" htmlFor="stepup-password">
           {t('Mot de passe', 'Password')}

@@ -41,8 +41,6 @@ export interface EffectiveSubscription {
   periodEnd: Date;
   graceEndsAt: Date | null;
   limits: PlanLimits;
-  /** A plan bought to start later (after the trial, or a lower plan from the period end), until it starts. */
-  next: { planId: string; at: Date } | null;
   /** The free trial is still running (the vendor may already have paid for what follows). */
   inTrial: boolean;
   trialEndsAt: Date | null;
@@ -51,21 +49,14 @@ export interface EffectiveSubscription {
 
 type SubRow = typeof subscriptions.$inferSelect;
 
-/**
- * The subscription as it stands at `now`: status from the dates, and a booked plan that has started counts as the
- * plan. The status job persists both; reads never wait for it.
- */
+/** The subscription as it stands at `now`: the status is computed from the dates, reads never wait for the job. */
 export function stateOf(s: SubRow, now: Date) {
   const eff = effectiveStatus(s, now);
-  const switched = !!s.nextPlanId && !!s.nextPlanAt && s.nextPlanAt <= now;
   return {
-    planId: switched ? (s.nextPlanId as string) : s.planId,
-    switched,
+    planId: s.planId,
     status: eff.status,
     graceEndsAt: eff.graceEndsAt,
-    periodStart: switched ? (s.nextPlanAt as Date) : s.currentPeriodStart,
-    next:
-      !switched && s.nextPlanId && s.nextPlanAt ? { planId: s.nextPlanId, at: s.nextPlanAt } : null,
+    periodStart: s.currentPeriodStart,
     inTrial: !!s.trialEndsAt && now < s.trialEndsAt,
   };
 }
@@ -107,7 +98,6 @@ export async function currentSubscription(
     periodEnd: row.currentPeriodEnd,
     graceEndsAt: st.graceEndsAt,
     limits: limitsOf(plan),
-    next: st.next,
     inTrial: st.inTrial,
     trialEndsAt: row.trialEndsAt,
     row,

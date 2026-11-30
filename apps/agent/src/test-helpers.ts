@@ -94,7 +94,7 @@ export function setup(
   return { app, store, core, llm, openChat, send, history, postEvent, vendorHeaders };
 }
 
-/** The variant id of a fake product option, e.g. the black wax dress in 42. */
+/** The variant id of a fake product option, e.g. the black linen dress in 42. */
 export function variantOf(core: FakeCore, slug: string, size?: string) {
   const p = core.products.find((x) => x.slug === slug);
   const v = p?.variants.find((x) => !size || x.options.size === size);

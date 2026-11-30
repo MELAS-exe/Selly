@@ -3,49 +3,46 @@ import { core } from '@selly/db';
 import { and, eq } from '@selly/db/orm';
 import type { Context } from '../../context';
 import { mirrorAccount } from '../payouts/service';
-import { settleSubscriptionPayment } from '../subscriptions/billing';
+import {
+  handleCheckoutCompleted,
+  handleInvoiceFailed,
+  handleInvoicePaid,
+  handleSubscriptionEvent,
+  isSubscriptionSession,
+} from '../subscriptions/stripe-billing';
 import type { CheckoutLookup, StripeEventLike } from './provider';
 import { type SettleResult, settlePayment } from './service';
 import { accountStatusOfV1 } from './stripe';
+import { parseInvoice, parseSubscription } from './subscription-shapes';
 
 type Provider = 'stripe' | 'fake';
 
-/**
- * Settles whichever of an order payment or a subscription payment owns this session. `kind` (from the session's
- * metadata) says which to try first; an unknown session is `unknown`.
- */
+/** Settles the order payment that owns this session. An unknown session is `unknown`. */
 export async function settleSession(
   ctx: Context,
   input: {
     provider: Provider;
     sessionId: string;
-    kind?: string | undefined;
     found: Pick<CheckoutLookup, 'paymentIntentId' | 'amount' | 'currency'>;
   },
 ): Promise<SettleResult> {
-  const args = {
+  return settlePayment(ctx, {
     provider: input.provider,
     providerSessionId: input.sessionId,
     paymentIntentId: input.found.paymentIntentId,
     amount: input.found.amount,
     currency: input.found.currency,
-  };
-  const order = () => settlePayment(ctx, args);
-  const subscription = () => settleSubscriptionPayment(ctx, args);
-  const [first, second] =
-    input.kind === 'subscription' ? [subscription, order] : [order, subscription];
-  const result = await (first as () => Promise<SettleResult>)();
-  if (result !== 'unknown') return result;
-  return (second as () => Promise<SettleResult>)();
+  });
 }
 
 type SessionObject = {
   id?: string;
+  mode?: string;
   payment_status?: string;
   amount_total?: number | null;
   currency?: string | null;
   payment_intent?: string | { id?: string } | null;
-  metadata?: { kind?: string } | null;
+  metadata?: Record<string, string> | null;
 };
 
 /** `processed`, `duplicate` (this event id was handled before) or `ignored` (a type core does not use). */
@@ -80,13 +77,17 @@ async function dispatch(
     case 'checkout.session.completed':
     case 'checkout.session.async_payment_succeeded': {
       const s = object as SessionObject;
+      // Selly's own plan: a Checkout Session in subscription mode. The invoice.paid event carries the money.
+      if (isSubscriptionSession(s)) {
+        await handleCheckoutCompleted(ctx, s);
+        return 'processed';
+      }
       // A card payment is `paid` at once. A delayed method completes the session unpaid and pays later, with the
       // async_payment_succeeded event.
       if (!s.id || s.payment_status !== 'paid') return 'ignored';
       const result = await settleSession(ctx, {
         provider,
         sessionId: s.id,
-        kind: s.metadata?.kind,
         found: {
           paymentIntentId:
             typeof s.payment_intent === 'string' ? s.payment_intent : s.payment_intent?.id,
@@ -102,6 +103,23 @@ async function dispatch(
       const s = object as SessionObject;
       if (!s.id) return 'ignored';
       await expireSession(ctx, provider, s.id);
+      return 'processed';
+    }
+    case 'invoice.paid': {
+      await handleInvoicePaid(ctx, parseInvoice(object));
+      return 'processed';
+    }
+    case 'invoice.payment_failed': {
+      await handleInvoiceFailed(ctx, parseInvoice(object));
+      return 'processed';
+    }
+    case 'customer.subscription.updated':
+    case 'customer.subscription.deleted': {
+      await handleSubscriptionEvent(
+        ctx,
+        parseSubscription(object),
+        event.type === 'customer.subscription.deleted',
+      );
       return 'processed';
     }
     case 'account.updated': {
@@ -129,7 +147,7 @@ async function dispatch(
 
 /** Stripe ended a session. The payment is expired; the order itself waits for its own deadline. */
 async function expireSession(ctx: Context, provider: Provider, sessionId: string) {
-  const { payments, subscriptionPayments } = core;
+  const { payments } = core;
   await ctx.db
     .update(payments)
     .set({ status: 'expired' })
@@ -138,16 +156,6 @@ async function expireSession(ctx: Context, provider: Provider, sessionId: string
         eq(payments.provider, provider),
         eq(payments.providerSessionId, sessionId),
         eq(payments.status, 'pending'),
-      ),
-    );
-  await ctx.db
-    .update(subscriptionPayments)
-    .set({ status: 'expired' })
-    .where(
-      and(
-        eq(subscriptionPayments.provider, provider),
-        eq(subscriptionPayments.providerSessionId, sessionId),
-        eq(subscriptionPayments.status, 'pending'),
       ),
     );
 }

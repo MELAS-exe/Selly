@@ -16,7 +16,7 @@ import type { Vendor } from './store';
 const { products, productVariants: pv } = core;
 type Product = typeof products.$inferSelect;
 
-/** "Robe wax noire (T42)" to "robe-wax-noire-t42": what goes after /p/ in the product URL. */
+/** "Black linen dress (M)" to "black-linen-dress-m": what goes after /p/ in the product URL. */
 export function slugify(title: string): string {
   const s = title
     .normalize('NFD')

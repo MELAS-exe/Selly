@@ -100,7 +100,7 @@ describe('secrets in production (blocking 2)', () => {
 describe('negotiated discount', () => {
   it('sends the discount of the quote with the order, and core accepts the discounted total', async () => {
     const s = setup();
-    const items = [{ variant_id: variantOf(s.core, 'boubou-bazin-bleu', 'L'), quantity: 1 }];
+    const items = [{ variant_id: variantOf(s.core, 'blue-wool-coat', 'L'), quantity: 1 }];
     const delivery = { method: 'pickup' };
     s.llm.push(
       () => [toolCall('quote_cart', { items, delivery, discount_pct: 10 })],
@@ -116,7 +116,7 @@ describe('negotiated discount', () => {
     );
     const createOrder = vi.spyOn(s.core, 'createOrder');
     const { token } = await s.openChat();
-    await s.send(token, 'Best price for the blue boubou in L?');
+    await s.send(token, 'Best price for the blue coat in L?');
     await s.send(token, 'Yes, Moussa +14155550122');
     expect(createOrder.mock.calls[0]?.[1]).toMatchObject({
       discount_pct: 10,
@@ -127,7 +127,7 @@ describe('negotiated discount', () => {
 
   it('answers a bargain before the delivery is chosen, then quotes again with it to order', async () => {
     const s = setup();
-    const items = [{ variant_id: variantOf(s.core, 'boubou-bazin-bleu', 'L'), quantity: 1 }];
+    const items = [{ variant_id: variantOf(s.core, 'blue-wool-coat', 'L'), quantity: 1 }];
     const delivery = { method: 'delivery', zone_id: 'city-center' };
     const results: string[] = [];
     s.llm.push(
@@ -150,7 +150,7 @@ describe('negotiated discount', () => {
       },
     );
     const { token } = await s.openChat();
-    await s.send(token, 'Best price for the blue boubou in L?');
+    await s.send(token, 'Best price for the blue coat in L?');
     expect(results[0]).toMatch(/delivery_included\\":false/);
     expect(results[0]).toContain('31500');
     await s.send(token, 'Delivery to the city center, Moussa +14155550122');
@@ -162,7 +162,7 @@ describe('negotiated discount', () => {
 describe('order status is limited to the conversation (6)', () => {
   it('does not reveal an order created in another chat', async () => {
     const s = setup();
-    const items = [{ variant_id: variantOf(s.core, 'sac-cuir-marron'), quantity: 1 }];
+    const items = [{ variant_id: variantOf(s.core, 'brown-leather-bag'), quantity: 1 }];
     const order = await s.core.createOrder(
       FAKE_VENDOR_ID,
       {

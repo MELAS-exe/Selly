@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Scan for removed concepts",
+      "trigger": "PostFileSave",
+      "description": "After a file save, warns if it mentions Bitcoin, Lightning, Nostr, sats or country-specific copy that the spec removed",
+      "matcher": "\\.(ts|tsx|mts|mjs|md|json|yml|yaml|sql|css|txt)$",
+      "action": {
+        "type": "command",
+        "command": "node .kiro/hooks/scan-banned.mjs",
+        "timeout": 10
+      }
+    }
+  ]
+}

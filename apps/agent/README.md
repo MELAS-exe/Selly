@@ -18,7 +18,7 @@ Three switches choose the dependencies:
 | `AGENT_STORE`     | `memory`: no database                                                                                          | PostgreSQL at `DATABASE_URL` |
 | `LLM_PRIMARY`     | `scripted` (tests), `demo` (rule-based, no key), `video` (the demo video's lines, video/README.md), `claude-…` | `scripted`                   |
 
-`.env.example` and the compose use the real core and PostgreSQL (`pnpm dev` or `docker compose up`: core migrates, the agent schema included, and loads the demo shop) with the `demo` model: open a chat on `maple-and-co` and ask « robe noire en 42 ? ». For the real agent, set `LLM_PRIMARY=claude-opus-5-5` and `ANTHROPIC_API_KEY` (or sign in with `ant auth login`). `LLM_FALLBACK` names a second provider, used once when the first one fails.
+`.env.example` and the compose use the real core and PostgreSQL (`pnpm dev` or `docker compose up`: core migrates, the agent schema included, and loads the demo shop) with the `demo` model: open a chat on `maple-and-co` and ask "black dress in 42?". For the real agent, set `LLM_PRIMARY=claude-opus-5-5` and `ANTHROPIC_API_KEY` (or sign in with `ant auth login`). `LLM_FALLBACK` names a second provider, used once when the first one fails.
 
 With PostgreSQL the agent waits up to 60 seconds for the `agent` schema (core creates it at start with `MIGRATE_ON_START=true`, or run `pnpm --filter @selly/db db:migrate`), then stops with a clear message.
 
@@ -131,7 +131,7 @@ It needs `ANTHROPIC_API_KEY`. The report (`eval/results/`, not committed) gives 
 
 ## Speech to text
 
-`ASR_URL` points the agent at any HTTP service that takes the audio bytes and answers `{ text, confidence, language }` (`src/asr/index.ts`). Before switching it on, measure it on labelled voice notes in your customers' languages: `eval/asr/labels.json` and the audio files, then `pnpm --filter @selly/agent asr-eval` gives the word error rate per language. Without `ASR_URL`, voice notes get « pouvez-vous l'écrire ? ».
+`ASR_URL` points the agent at any HTTP service that takes the audio bytes and answers `{ text, confidence, language }` (`src/asr/index.ts`). Before switching it on, measure it on labelled voice notes in your customers' languages: `eval/asr/labels.json` and the audio files, then `pnpm --filter @selly/agent asr-eval` gives the word error rate per language. Without `ASR_URL`, voice notes get a reply asking the customer to type the message, in the customer's language.
 
 ## Limits of this version
 

@@ -5,9 +5,9 @@ import { APP, FAKE_VENDOR_ID, setup } from '../test-helpers';
 import type { Extraction } from '../vision';
 
 const extraction: Extraction = {
-  title: { value: 'Baskets montantes', confidence: 0.9, from: 'image' },
-  description: { value: 'Baskets montantes en toile.', confidence: 0.8, from: 'image' },
-  category: { value: 'chaussures', confidence: 0.8, from: 'inferred' },
+  title: { value: 'High-top sneakers', confidence: 0.9, from: 'image' },
+  description: { value: 'High-top canvas sneakers.', confidence: 0.8, from: 'image' },
+  category: { value: 'shoes', confidence: 0.8, from: 'inferred' },
   price: { value: { amount: 20000, currency: 'USD' }, confidence: 0.95, from: 'text' },
   variants: {
     value: ['40', '41', '42', '43', '44'].map((size) => ({
@@ -38,7 +38,7 @@ describe('vendor assistant', () => {
     s.llm.push(
       () => [
         toolCall('create_product_draft', {
-          text: 'Ajoute ces baskets à 20 000, 5 paires du 40 au 44',
+          text: 'Add these sneakers at 20,000, 5 pairs from 40 to 44',
         }),
       ],
       // The extraction call made by the tool: structured output.
@@ -59,7 +59,7 @@ describe('vendor assistant', () => {
       headers: s.vendorHeaders,
       payload: {
         client_message_id: 'assist-0001',
-        text: 'Ajoute ces baskets à 20 000, 5 paires du 40 au 44',
+        text: 'Add these sneakers at 20,000, 5 pairs from 40 to 44',
         image_keys: [`vendors/${FAKE_VENDOR_ID}/a.jpg`],
       },
     });
@@ -92,7 +92,7 @@ describe('vendor assistant', () => {
         ),
       ],
       () => [toolCall('confirm_product_draft', { draft_id: draftId, mode: 'new' })],
-      () => [say('Ajouté au catalogue.')],
+      () => [say('Added to the catalog.')],
     );
     await s.app.inject({
       method: 'POST',
@@ -107,7 +107,7 @@ describe('vendor assistant', () => {
       headers: s.vendorHeaders,
       payload: { client_message_id: 'assist-0003', text: 'Confirm' },
     });
-    expect(done.json().reply.text).toBe('Ajouté au catalogue.');
+    expect(done.json().reply.text).toBe('Added to the catalog.');
     expect(s.core.products.length).toBe(before + 1);
     expect(s.core.drafts.get(draftId)?.status).toBe('confirmed');
 
@@ -135,23 +135,23 @@ describe('vendor assistant', () => {
     s.llm.push(
       () => [
         toolCall('adjust_stock', {
-          product_ref: 'Robe wax noire',
+          product_ref: 'Black linen dress',
           options: { size: '42' },
           set_to: 5,
           reason: 'restock',
         }),
       ],
-      () => [say('C’est fait : 5 robes en 42.')],
+      () => [say('Done: 5 dresses in 42.')],
     );
     const res = await s.app.inject({
       method: 'POST',
       url: '/api/v1/assistant/messages',
       headers: s.vendorHeaders,
-      payload: { client_message_id: 'assist-stock-1', text: 'Robe wax noire, 5 en 42' },
+      payload: { client_message_id: 'assist-stock-1', text: 'Black linen dress, 5 en 42' },
     });
-    expect(res.json().reply.text).toBe('C’est fait : 5 robes en 42.');
+    expect(res.json().reply.text).toBe('Done: 5 dresses in 42.');
     const v = s.core.products
-      .find((p) => p.slug === 'robe-wax-noire')
+      .find((p) => p.slug === 'black-linen-dress')
       ?.variants.find((x) => x.options.size === '42');
     expect(v?.onHand).toBe(5);
   });
@@ -162,7 +162,7 @@ describe('vendor assistant', () => {
       method: 'POST',
       url: '/api/v1/assistant/messages',
       headers: { origin: APP },
-      payload: { client_message_id: 'assist-x-001', text: 'Bonjour' },
+      payload: { client_message_id: 'assist-x-001', text: 'Hello' },
     });
     expect(res.statusCode).toBe(401);
   });
@@ -179,7 +179,7 @@ describe('internal API', () => {
       method: 'POST',
       url: '/internal/v1/agent/chat',
       headers: { authorization: 'Bearer test-token' },
-      payload: { vendor_id: FAKE_VENDOR_ID, message_text: 'Vous livrez où ?' },
+      payload: { vendor_id: FAKE_VENDOR_ID, message_text: 'Where do you deliver?' },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().reply.text).toBe('Delivery to the city center: $10.00.');
@@ -213,7 +213,7 @@ describe('internal API', () => {
       data: {
         draft_id: draft.id,
         image_keys: [`vendors/${FAKE_VENDOR_ID}/x.jpg`],
-        input_text: 'Baskets à 20 000',
+        input_text: 'Sneakers at 20,000',
       },
     });
     expect(res.statusCode).toBe(200);

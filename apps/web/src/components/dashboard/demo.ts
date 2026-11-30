@@ -305,7 +305,21 @@ const plans: PlansResponse = {
   grace_days: 7,
 };
 
-const payments: SubscriptionPayment[] = [];
+const payments: SubscriptionPayment[] = [
+  {
+    id: 'inv-0001-demo',
+    status: 'paid',
+    plan_id: 'pro',
+    months: 1,
+    list_price: usd(2900),
+    amount: usd(2900),
+    created_at: ago(18 * DAY),
+    paid_at: ago(18 * DAY),
+    covers: { from: ago(18 * DAY), to: new Date(Date.now() + 12 * DAY).toISOString() },
+    invoice_url: 'https://invoice.stripe.com/i/demo',
+    invoice_pdf: 'https://pay.stripe.com/invoice/demo/pdf',
+  },
+];
 const assistant: ChatMessage[] = [];
 const sessions = [
   {
@@ -370,9 +384,11 @@ function subscription(): SubscriptionView {
   return {
     subscription: {
       plan_id: 'pro',
-      next_plan_id: null,
       status: 'active',
       trial: false,
+      managed: true,
+      billing_months: 1,
+      cancel_at_period_end: false,
       current_period_start: ago(18 * DAY),
       current_period_end: new Date(Date.now() + 12 * DAY).toISOString(),
       grace_ends_at: null,
@@ -383,7 +399,7 @@ function subscription(): SubscriptionView {
       agent_turns: { used: 188, limit: 1500, remaining: 1312 },
       drafts: { used: 9, limit: 100, remaining: 91 },
     },
-    actions: ['renew', 'upgrade', 'downgrade'],
+    actions: ['manage'],
   };
 }
 
@@ -678,27 +694,28 @@ export async function demoRequest<T>(
     const plan = plans.data.find((x) => x.id === body.plan_id);
     const period = plan?.periods.find((x) => x.months === body.months);
     if (!plan || !period) return problem(422, 'VALIDATION_FAILED', 'Unknown plan.');
-    const payment: SubscriptionPayment = {
-      id: id('pay'),
+    // The demo "pays" at once: the page returns with a new paid invoice, like after Stripe Checkout.
+    const now = new Date().toISOString();
+    payments.unshift({
+      id: id('inv'),
       status: 'paid',
       plan_id: plan.id,
       months: period.months,
       list_price: period.price,
-      credit: usd(0),
       amount: period.price,
-      checkout_url: null,
-      created_at: new Date().toISOString(),
-      paid_at: new Date().toISOString(),
-      period_start: new Date().toISOString(),
-      period_end: new Date(Date.now() + period.months * 30 * DAY).toISOString(),
-    };
-    payments.unshift(payment);
-    return ok({
-      payment_id: payment.id,
-      checkout_url: '/app/billing?checkout=success',
-      amount: period.price.amount,
-      currency: period.price.currency,
+      created_at: now,
+      paid_at: now,
+      covers: {
+        from: now,
+        to: new Date(Date.now() + period.months * 30 * DAY).toISOString(),
+      },
+      invoice_url: 'https://invoice.stripe.com/i/demo',
+      invoice_pdf: 'https://pay.stripe.com/invoice/demo/pdf',
     });
+    return ok({ checkout_url: '/app/billing?paid=1' });
+  }
+  if (p === '/vendors/me/subscription/portal' && method === 'POST') {
+    return ok({ url: '/app/billing' });
   }
   if (p === '/vendors/me' && method === 'PATCH') {
     const { settings, ...rest } = body as typeof vendorPatch;

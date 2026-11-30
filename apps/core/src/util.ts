@@ -1,6 +1,17 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { AppError } from './errors';
 
+/** Calendar months, clamped: 31 January plus one month is 28 (or 29) February. */
+export function addMonths(d: Date, months: number): Date {
+  const day = d.getUTCDate();
+  const x = new Date(d);
+  x.setUTCDate(1);
+  x.setUTCMonth(x.getUTCMonth() + months);
+  const last = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).getUTCDate();
+  x.setUTCDate(Math.min(day, last));
+  return x;
+}
+
 export const sha256Hex = (input: string | Buffer): string =>
   createHash('sha256').update(input).digest('hex');
 

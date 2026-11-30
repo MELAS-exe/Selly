@@ -15,8 +15,8 @@ the API contract is [`docs/api.json`](docs/api.json).
 | RustFS (S3)   | 9000 | Photos; buckets are made by `storage-init`                                                     |
 
 Core runs background jobs: the **reconciler** (`RECONCILE_INTERVAL_MS`, polls open Checkout Sessions and expires unpaid
-orders), a late-payment lookup (`LATE_PAYMENT_INTERVAL_MS`), the subscription job (`SUBSCRIPTION_JOB_INTERVAL_MS`:
-grace, suspension, renewal reminders), the events dispatcher to the agent (`EVENTS_DISPATCH_INTERVAL_MS`) and the
+orders and re-reads plan subscriptions whose period just ended), a late-payment lookup (`LATE_PAYMENT_INTERVAL_MS`), the
+subscription job (`SUBSCRIPTION_JOB_INTERVAL_MS`: grace, suspension, reminders for plans that will not renew), the events dispatcher to the agent (`EVENTS_DISPATCH_INTERVAL_MS`) and the
 alerts worker (`ALERTS_INTERVAL_MS`).
 
 ## Run it
@@ -51,8 +51,11 @@ restart forgets them. `pnpm --filter @selly/core exec tsx scripts/demo-shop.mts`
   destination and an application fee of `PLATFORM_FEE_BPS`. The order turns paid on `checkout.session.completed`
   (webhook) or when the reconciler sees the session paid. Settlement is keyed by provider and session id, so it is
   idempotent, and late or double payments raise an attention flag.
-- **Selly's own plans:** `POST /api/v1/vendors/me/subscription/checkout` creates a Checkout Session on the platform
-  account in `PLATFORM_CURRENCY`. A new shop starts with a trial.
+- **Selly's own plans:** Stripe Billing subscriptions. `POST /api/v1/vendors/me/subscription/checkout` creates a
+  Checkout Session in `subscription` mode on the platform account (price from the `plans` table, in the plan currency)
+  on the vendor's Stripe Customer. Stripe renews, retries and invoices; `invoice.paid` extends the period and
+  `invoice.payment_failed` starts the 7-day grace. `POST /api/v1/vendors/me/subscription/portal` (needs a password check)
+  opens the Stripe Customer Portal for card, cancellation and invoices. A new shop starts with a free trial.
 - **Connect Express onboarding:** in the dashboard, **Payouts** (`/app/payouts`) calls
   `POST /api/v1/vendors/me/payouts/onboarding` (needs a recent password check). Core creates the Express account
   (country from the vendor, else `STRIPE_CONNECT_COUNTRY_DEFAULT`) and returns a Stripe AccountLink. `account.updated`
@@ -60,7 +63,8 @@ restart forgets them. `pnpm --filter @selly/core exec tsx scripts/demo-shop.mts`
   `POST /api/v1/vendors/me/payouts/dashboard-link` opens the Express dashboard.
 - **Webhooks:** `POST /api/v1/webhooks/stripe` takes the raw body, checks `Stripe-Signature`, and is idempotent through
   the `stripe_events` table. Handled: `checkout.session.completed` (and `async_payment_succeeded`),
-  `checkout.session.expired`, `account.updated`.
+  `checkout.session.expired`, `account.updated`, `invoice.paid`, `invoice.payment_failed`,
+  `customer.subscription.updated`, `customer.subscription.deleted`.
 
 ## Known gaps
 
@@ -89,7 +93,7 @@ Also:
   store.
 - Production needs `SERVICE_TOKEN_AGENT` and `EVENTS_HMAC_SECRET` set to random values of 32+ characters, a real
   `EMAIL_PROVIDER` (`resend`), and `PAYMENT_PROVIDER=stripe`.
-- Register `https://<your-core-host>/api/v1/webhooks/stripe` as a webhook endpoint in Stripe for the three events above,
+- Register `https://<your-core-host>/api/v1/webhooks/stripe` as a webhook endpoint in Stripe for the events above,
   and use its signing secret.
 
 ## Delete this file

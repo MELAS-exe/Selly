@@ -5,6 +5,7 @@ import { and, eq } from '@selly/db/orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { clampExpiry, MAX_CHECKOUT_MS, MIN_CHECKOUT_MS } from './modules/payments/provider';
 import { reconcileOnce } from './modules/payments/service';
+import { reconcileSubscriptions } from './modules/subscriptions/stripe-billing';
 import {
   createShop,
   createTestApp,
@@ -149,32 +150,276 @@ describe('Stripe Checkout request', () => {
     expect((await startCheckout(t, o.token)).res.statusCode).toBe(201);
   });
 
-  it('shapes a subscription payment on the platform account, without a destination', async () => {
+  it('shapes a plan purchase as a subscription Checkout on the vendor customer', async () => {
     const shop = await signUpVendor(t, { slug: 'st-sub' });
     const res = await t.app.inject({
       method: 'POST',
       url: '/api/v1/vendors/me/subscription/checkout',
       headers: { origin: originOf(t), cookie: shop.cookie, 'idempotency-key': idemKey() },
-      payload: { plan_id: 'starter', months: 1 },
+      payload: { plan_id: 'pro', months: 3 },
     });
     expect(res.statusCode, res.body).toBe(201);
+    expect(res.json().checkout_url).toMatch(/^https:\/\/checkout\.stripe\.test\//);
+
+    // The customer is created once, with the account email, and stored.
+    const [customerCall] = stripe.callsTo('customers.create').slice(-1);
+    expect(customerCall?.params).toEqual({
+      email: shop.email,
+      metadata: { vendor_id: shop.vendorId },
+    });
+    expect(customerCall?.options).toEqual({ idempotencyKey: `customer-${shop.vendorId}` });
+    const [stored] = await t.db
+      .select()
+      .from(core.billingCustomers)
+      .where(eq(core.billingCustomers.vendorId, shop.vendorId));
+    expect(stored).toMatchObject({
+      provider: 'stripe',
+      stripeCustomerId: expect.stringMatching(/^cus_test_/),
+    });
+
+    const metadata = {
+      kind: 'subscription',
+      vendor_id: shop.vendorId,
+      plan_id: 'pro',
+      months: '3',
+    };
     const params = stripe.callsTo('checkout.sessions.create').slice(-1)[0]?.params as Record<
       string,
       any
     >;
     expect(params).toMatchObject({
-      mode: 'payment',
-      metadata: { kind: 'subscription', reference: res.json().id },
-      customer_email: shop.email,
-      line_items: [{ price_data: { currency: 'usd', unit_amount: 900 } }],
+      mode: 'subscription',
+      customer: stored?.stripeCustomerId,
+      client_reference_id: shop.vendorId,
+      metadata,
+      subscription_data: { metadata },
+      allow_promotion_codes: true,
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: 'usd',
+            unit_amount: 8265,
+            recurring: { interval: 'month', interval_count: 3 },
+            product_data: { name: 'Selly Pro' },
+          },
+        },
+      ],
       success_url: 'http://localhost:3000/app/billing?paid=1',
       cancel_url: 'http://localhost:3000/app/billing',
     });
-    expect(params.payment_intent_data.transfer_data).toBeUndefined();
-    expect(params.payment_intent_data.application_fee_amount).toBeUndefined();
+    // A subscription has no payment intent, destination or fee, and no customer_email next to `customer`.
+    expect(params.payment_intent_data).toBeUndefined();
+    expect(params.customer_email).toBeUndefined();
+
+    // A year is one yearly period.
+    await t.db
+      .delete(core.billingCustomers)
+      .where(eq(core.billingCustomers.vendorId, shop.vendorId));
+    await t.app.inject({
+      method: 'POST',
+      url: '/api/v1/vendors/me/subscription/checkout',
+      headers: { origin: originOf(t), cookie: shop.cookie, 'idempotency-key': idemKey() },
+      payload: { plan_id: 'business', months: 12 },
+    });
+    const year = stripe.callsTo('checkout.sessions.create').slice(-1)[0]?.params as Record<
+      string,
+      any
+    >;
+    expect(year.line_items[0].price_data).toMatchObject({
+      unit_amount: 79000,
+      recurring: { interval: 'year', interval_count: 1 },
+      product_data: { name: 'Selly Business' },
+    });
   });
 });
 
+describe('subscription webhooks', () => {
+  /** The vendor subscribes through the HTTP API, pays on Stripe's page, and Stripe sends the events. */
+  async function subscribed(slug: string, plan = 'pro', months = 1) {
+    const shop = await signUpVendor(t, { slug });
+    const res = await t.app.inject({
+      method: 'POST',
+      url: '/api/v1/vendors/me/subscription/checkout',
+      headers: { origin: originOf(t), cookie: shop.cookie, 'idempotency-key': idemKey() },
+      payload: { plan_id: plan, months },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    const sessionId = [...stripe.sessions.keys()].at(-1) as string;
+    const started = stripe.startSubscription(sessionId);
+    return { shop, started, sessionId };
+  }
+  const api = (method: 'GET' | 'POST', url: string, cookie: string, payload?: object) =>
+    t.app.inject({
+      method,
+      url,
+      headers: { origin: originOf(t), cookie },
+      ...(payload ? { payload } : {}),
+    });
+  const subOf = async (vendorId: string) =>
+    (
+      await t.db.select().from(core.subscriptions).where(eq(core.subscriptions.vendorId, vendorId))
+    )[0];
+  const deliver = async (events: Parameters<typeof stripe.sign>[0][]) => {
+    for (const e of events) expect((await send(e)).statusCode).toBe(200);
+  };
+
+  it('links the subscription on checkout.session.completed and extends it on invoice.paid', async () => {
+    const { shop, started } = await subscribed('st-sub-ok', 'pro', 3);
+    const [completed, paid] = started.events as [any, any];
+    // The signed events go through the same endpoint as orders.
+    await deliver([completed]);
+    expect(await subOf(shop.vendorId)).toMatchObject({
+      planId: 'pro',
+      status: 'active',
+      billingMonths: 3,
+      stripeSubscriptionId: started.subscriptionId,
+      trialEndsAt: null,
+    });
+    // Stripe was asked for the subscription: the amount is checked against the plan.
+    expect(stripe.callsTo('subscriptions.retrieve').slice(-1)[0]?.params).toBe(
+      started.subscriptionId,
+    );
+    const replay = await send(paid);
+    expect(replay.json()).toEqual({ received: true, duplicate: false });
+    expect(await send(paid).then((r) => r.json())).toMatchObject({ received: true });
+    const rows = await t.db
+      .select()
+      .from(core.subscriptionInvoices)
+      .where(eq(core.subscriptionInvoices.vendorId, shop.vendorId));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      status: 'paid',
+      amount: 8265,
+      subtotal: 8265,
+      currency: 'USD',
+      months: 3,
+    });
+  });
+
+  it('applies invoice.paid before checkout.session.completed too (events arrive in any order)', async () => {
+    const { shop, started } = await subscribed('st-sub-order');
+    const [completed, paid] = started.events as [any, any];
+    await deliver([paid, completed]);
+    expect(await subOf(shop.vendorId)).toMatchObject({ planId: 'pro', status: 'active' });
+    expect(
+      await t.db
+        .select()
+        .from(core.subscriptionInvoices)
+        .where(eq(core.subscriptionInvoices.vendorId, shop.vendorId)),
+    ).toHaveLength(1);
+  });
+
+  it('goes to grace on invoice.payment_failed and recovers on invoice.paid', async () => {
+    const { shop, started } = await subscribed('st-sub-fail');
+    await deliver(started.events);
+    const end = (await subOf(shop.vendorId))?.currentPeriodEnd as Date;
+    await deliver(stripe.billing.fail(started.subscriptionId));
+    expect(await subOf(shop.vendorId)).toMatchObject({
+      status: 'grace',
+      currentPeriodEnd: end,
+      graceEndsAt: new Date(end.getTime() + 7 * 86_400_000),
+    });
+    await deliver(stripe.billing.renew(started.subscriptionId));
+    expect(await subOf(shop.vendorId)).toMatchObject({ status: 'active', graceEndsAt: null });
+  });
+
+  it('follows customer.subscription.updated and .deleted', async () => {
+    const { shop, started } = await subscribed('st-sub-upd');
+    await deliver(started.events);
+    await deliver(stripe.billing.setCancelAtPeriodEnd(started.subscriptionId));
+    expect(await subOf(shop.vendorId)).toMatchObject({ status: 'active', cancelAtPeriodEnd: true });
+    await deliver(stripe.billing.end(started.subscriptionId));
+    expect(await subOf(shop.vendorId)).toMatchObject({
+      status: 'suspended',
+      cancelAtPeriodEnd: false,
+    });
+  });
+
+  it('refuses an invoice whose price is not the plan price', async () => {
+    const { shop, started } = await subscribed('st-sub-bad');
+    await deliver(started.events);
+    const sub = stripe.billing.get(started.subscriptionId);
+    const before = await subOf(shop.vendorId);
+    await deliver([
+      {
+        id: 'evt_cheap',
+        type: 'invoice.paid',
+        data: {
+          object: {
+            ...(started.events[1] as any).data.object,
+            id: 'in_cheap',
+            subtotal: 100,
+            amount_paid: 100,
+            parent: {
+              type: 'subscription_details',
+              subscription_details: { subscription: sub.id, metadata: sub.metadata },
+            },
+          },
+        },
+      },
+    ]);
+    expect(await subOf(shop.vendorId)).toEqual(before);
+    expect(
+      await t.db
+        .select()
+        .from(core.subscriptionInvoices)
+        .where(eq(core.subscriptionInvoices.vendorId, shop.vendorId)),
+    ).toHaveLength(1); // only the real first invoice
+  });
+
+  it('opens the Customer Portal, creating a configuration when the platform has none', async () => {
+    const { shop, started } = await subscribed('st-portal');
+    await deliver(started.events);
+    await api('POST', '/api/v1/auth/step-up', shop.cookie, { password: TEST_PASSWORD });
+    const customer = (
+      await t.db
+        .select()
+        .from(core.billingCustomers)
+        .where(eq(core.billingCustomers.vendorId, shop.vendorId))
+    )[0]?.stripeCustomerId;
+
+    const first = await api('POST', '/api/v1/vendors/me/subscription/portal', shop.cookie);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json().url).toBe(`https://billing.stripe.test/p/session/${customer}`);
+    expect(stripe.callsTo('billingPortal.sessions.create').slice(-1)[0]?.params).toEqual({
+      customer,
+      return_url: 'http://localhost:3000/app/billing',
+    });
+    expect(stripe.portalConfigurations).toHaveLength(0);
+
+    // No default configuration on the platform: Stripe refuses, core creates one and retries, once.
+    stripe.portalNeedsConfiguration = true;
+    const second = await api('POST', '/api/v1/vendors/me/subscription/portal', shop.cookie);
+    expect(second.statusCode, second.body).toBe(200);
+    expect(stripe.portalConfigurations).toHaveLength(1);
+    expect(stripe.portalConfigurations[0]).toMatchObject({
+      features: {
+        payment_method_update: { enabled: true },
+        invoice_history: { enabled: true },
+        subscription_cancel: { enabled: true, mode: 'at_period_end' },
+      },
+    });
+    const sessions = stripe.callsTo('billingPortal.sessions.create');
+    expect((sessions.at(-1)?.params as { configuration?: string }).configuration).toMatch(
+      /^bpc_test_/,
+    );
+    await api('POST', '/api/v1/vendors/me/subscription/portal', shop.cookie);
+    expect(stripe.portalConfigurations).toHaveLength(1); // remembered
+    stripe.portalNeedsConfiguration = false;
+  });
+
+  it('reads the subscription from Stripe to heal a missed webhook', async () => {
+    const { shop, started } = await subscribed('st-sub-heal');
+    await deliver(started.events);
+    const end = (await subOf(shop.vendorId))?.currentPeriodEnd as Date;
+    t.clock.advance(end.getTime() + 3_600_000 - t.clock.now().getTime());
+    stripe.billing.renew(started.subscriptionId); // the events never arrive
+    await reconcileSubscriptions(t.ctx);
+    expect(await subOf(shop.vendorId)).toMatchObject({ status: 'active' });
+    expect((await subOf(shop.vendorId))?.currentPeriodEnd.getTime()).toBeGreaterThan(end.getTime());
+  });
+});
 describe('webhook', () => {
   it('refuses a missing, malformed, wrong-secret or tampered signature', async () => {
     const o = await openOrder('st-sig');
@@ -344,44 +589,6 @@ describe('webhook', () => {
     const retry = await webhook(signed.body, signed.signature);
     expect(retry.json()).toEqual({ received: true, duplicate: false });
     expect((await orderRow(o.token))?.status).toBe('paid');
-  });
-
-  it('settles a subscription payment from the same endpoint', async () => {
-    const shop = await signUpVendor(t, { slug: 'st-subpay' });
-    const res = await t.app.inject({
-      method: 'POST',
-      url: '/api/v1/vendors/me/subscription/checkout',
-      headers: { origin: originOf(t), cookie: shop.cookie, 'idempotency-key': idemKey() },
-      payload: { plan_id: 'pro', months: 3 },
-    });
-    const [row] = await t.db
-      .select()
-      .from(core.subscriptionPayments)
-      .where(eq(core.subscriptionPayments.id, res.json().id));
-    const sid = row?.providerSessionId as string;
-    stripe.markPaid(sid);
-    // Wrong amount: refused.
-    await send(stripe.completedEvent(sid, { amount_total: 1 }));
-    expect(
-      (
-        await t.db
-          .select()
-          .from(core.subscriptionPayments)
-          .where(eq(core.subscriptionPayments.id, res.json().id))
-      )[0]?.status,
-    ).toBe('pending');
-    await send(stripe.completedEvent(sid));
-    const [paid] = await t.db
-      .select()
-      .from(core.subscriptionPayments)
-      .where(eq(core.subscriptionPayments.id, res.json().id));
-    expect(paid).toMatchObject({ status: 'paid', amount: 8265, currency: 'USD' });
-    expect(paid?.providerPaymentIntentId).toMatch(/^pi_test_/);
-    const sub = await t.app.inject({
-      url: '/api/v1/vendors/me/subscription',
-      headers: { cookie: shop.cookie },
-    });
-    expect(sub.json().subscription).toMatchObject({ plan_id: 'pro', status: 'active' });
   });
 
   it('keeps the JSON parser of every other route', async () => {

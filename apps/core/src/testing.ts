@@ -14,12 +14,9 @@ export {
   reconcileOnce,
   settlePayment,
 } from './modules/payments/service';
-export {
-  reconcileLateSubscriptionPayments,
-  reconcileSubscriptionPayments,
-  runSubscriptionJob,
-  settleSubscriptionPayment,
-} from './modules/subscriptions/billing';
+export { handleStripeEvent } from './modules/payments/webhooks';
+export { runSubscriptionJob } from './modules/subscriptions/billing';
+export { reconcileSubscriptions } from './modules/subscriptions/stripe-billing';
 export {
   createShop,
   createTestApp,

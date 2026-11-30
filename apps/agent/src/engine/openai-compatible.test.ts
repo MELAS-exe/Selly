@@ -9,13 +9,18 @@ import {
 
 const req = (over: Partial<LlmRequest> = {}): LlmRequest => ({
   purpose: 'reply',
-  system: { stable: 'Tu es l’assistant.', dynamic: 'Boutique: Maple & Co' },
+  system: { stable: 'You are the assistant.', dynamic: 'Shop: Maple & Co' },
   messages: [
-    { role: 'user', content: [{ type: 'text', text: 'Robe noire en 42 ?' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Black dress in 42?' }] },
     {
       role: 'assistant',
       content: [
-        { type: 'tool_use', id: 'call_1', name: 'search_products', input: { query: 'robe noire' } },
+        {
+          type: 'tool_use',
+          id: 'call_1',
+          name: 'search_products',
+          input: { query: 'black dress' },
+        },
       ],
     },
     {
@@ -37,8 +42,8 @@ const req = (over: Partial<LlmRequest> = {}): LlmRequest => ({
 describe('OpenAI-compatible provider', () => {
   it('turns the engine’s messages into chat completions messages, tool results as tool messages', () => {
     expect(toChatMessages(req())).toEqual([
-      { role: 'system', content: 'Tu es l’assistant.\n\nBoutique: Maple & Co' },
-      { role: 'user', content: 'Robe noire en 42 ?' },
+      { role: 'system', content: 'You are the assistant.\n\nShop: Maple & Co' },
+      { role: 'user', content: 'Black dress in 42?' },
       {
         role: 'assistant',
         content: null,
@@ -46,7 +51,7 @@ describe('OpenAI-compatible provider', () => {
           {
             id: 'call_1',
             type: 'function',
-            function: { name: 'search_products', arguments: '{"query":"robe noire"}' },
+            function: { name: 'search_products', arguments: '{"query":"black dress"}' },
           },
         ],
       },
@@ -139,7 +144,7 @@ const answer = (message: Record<string, unknown>, finish = 'stop') =>
 
 describe('OpenAI-compatible provider: failures', () => {
   it('sends the tools and the conversation on every attempt', async () => {
-    const { provider, bodies } = scripted([tooMany('0.01s'), answer({ content: 'Bonjour' })]);
+    const { provider, bodies } = scripted([tooMany('0.01s'), answer({ content: 'Hello' })]);
     await provider.complete(req());
     expect(bodies).toHaveLength(2);
     expect(bodies[1]).toEqual(bodies[0]);
@@ -205,13 +210,13 @@ describe('OpenAI-compatible provider: failures', () => {
     const fallback = {
       name: 'demo',
       complete: async () => ({
-        content: [{ type: 'text' as const, text: 'Réponse de secours' }],
+        content: [{ type: 'text' as const, text: 'Fallback reply' }],
         stopReason: 'end_turn' as const,
         model: 'demo',
         usage: { inputTokens: 0, outputTokens: 0 },
       }),
     };
     const res = await new FallbackProvider(provider, fallback).complete(req());
-    expect(res.content).toEqual([{ type: 'text', text: 'Réponse de secours' }]);
+    expect(res.content).toEqual([{ type: 'text', text: 'Fallback reply' }]);
   });
 });

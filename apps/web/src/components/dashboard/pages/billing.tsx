@@ -1,18 +1,21 @@
 'use client';
 
-// Billing (design.md section 4): the plan is prepaid for 1, 3 or 12 months through Stripe Checkout and never renews
-// on its own. "Pay" creates a Checkout Session and sends the vendor to it; Stripe returns to
-// /app/billing?checkout=success|cancelled, and the page reads the state again until the payment shows.
+// Billing (design.md section 4): the plan is a Stripe subscription. "Subscribe" creates a Stripe Checkout Session in
+// subscription mode and sends the vendor to it; Stripe returns to /app/billing?paid=1 and the page reads the state
+// again until the subscription shows. After that Stripe bills each period. Payment method, plan change, cancellation
+// and invoices are in the Stripe Customer Portal ("Manage billing", which needs a recent password check).
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { ApiError } from '@/lib/browser-api';
 import type { PlansResponse } from '@/lib/vendor-types';
 import { useT } from '../../lang';
-import { newKey, useDashboard, useResource } from '../data';
+import { errorText, newKey, useDashboard, useResource } from '../data';
 import { daysUntil, fmtInt, fmtLongDate, fmtMoney } from '../format';
-import { Zap } from '../icons';
+import { ExternalLink, Zap } from '../icons';
 import type { Page, PlanId, SubscriptionPayment, SubscriptionView } from '../types';
 import { Badge, Failed, InfoRow, Loading, PageTitle, PanelHead, Progress } from '../ui';
+import { StepUpModal } from './payouts';
 
 const STATUS_TONE = {
   trialing: 'paid',
@@ -23,20 +26,18 @@ const STATUS_TONE = {
 
 /** After Stripe sends the vendor back, the webhook may be a few seconds behind: read again for up to 30 s. */
 function useReturnFromCheckout(refresh: () => void) {
-  const t = useT();
-  const { flash } = useDashboard();
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const result = params.get('checkout');
+  const returned = params.get('paid');
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
-    if (result === 'cancelled')
-      flash(t('Paiement annulé. Rien n’a été débité.', 'Checkout cancelled. Nothing was charged.'));
-    if (result === 'success') setConfirming(true);
-    if (result) router.replace(pathname);
-  }, [result, router, pathname, flash, t]);
+    if (returned) {
+      setConfirming(true);
+      router.replace(pathname);
+    }
+  }, [returned, router, pathname]);
 
   useEffect(() => {
     if (!confirming) return;
@@ -58,14 +59,19 @@ function useReturnFromCheckout(refresh: () => void) {
 
 export function Billing() {
   const t = useT();
-  const { mutate, refresh } = useDashboard();
+  const { mutate, refresh, request, flash } = useDashboard();
   const view = useResource<SubscriptionView>('/vendors/me/subscription');
   const plans = useResource<PlansResponse>('/plans');
   const history = useResource<Page<SubscriptionPayment>>('/vendors/me/subscription/payments');
-  const confirming = useReturnFromCheckout(refresh);
+  const confirming = useReturnFromCheckout(() => {
+    refresh();
+    view.reload();
+    history.reload();
+  });
   const [planId, setPlanId] = useState<PlanId | null>(null);
   const [months, setMonths] = useState<1 | 3 | 12>(1);
   const [busy, setBusy] = useState(false);
+  const [askPassword, setAskPassword] = useState(false);
 
   if (view.error && !view.data) return <Failed error={view.error} retry={view.reload} />;
   if (!view.data || !plans.data) return <Loading rows={5} />;
@@ -74,20 +80,17 @@ export function Billing() {
   const chosen = planId ?? s?.plan_id ?? 'pro';
   const plan = plans.data.data.find((p) => p.id === chosen);
   const period = plan?.periods.find((p) => p.months === months);
-  const end = s
-    ? s.status === 'grace' && s.grace_ends_at
-      ? s.grace_ends_at
-      : s.current_period_end
-    : null;
+  const canSubscribe = v.actions.includes('subscribe');
+  const canManage = v.actions.includes('manage');
   const statusLabel: Record<string, string> = {
     trialing: t('Essai gratuit', 'Free trial'),
     active: t('Active', 'Active'),
-    grace: t('Période de grâce', 'Grace period'),
+    grace: t('Paiement en échec', 'Payment failed'),
     suspended: t('Suspendue', 'Suspended'),
   };
-  const pending = (history.data?.data ?? []).find((p) => p.status === 'pending' && p.checkout_url);
+  const planName = (id: string) => plans.data?.data.find((p) => p.id === id)?.name ?? id;
 
-  async function pay() {
+  async function subscribe() {
     setBusy(true);
     try {
       const created = await mutate<{ checkout_url: string }>('/vendors/me/subscription/checkout', {
@@ -101,14 +104,30 @@ export function Billing() {
     }
   }
 
+  /** Opens the Stripe Customer Portal. Core asks for a recent password check first: the modal collects it. */
+  async function manage() {
+    setBusy(true);
+    try {
+      const { url } = await request<{ url: string }>('/vendors/me/subscription/portal', {
+        method: 'POST',
+        body: {},
+      });
+      window.location.assign(url);
+    } catch (err) {
+      if (err instanceof ApiError && err.problem.code === 'STEP_UP_REQUIRED') setAskPassword(true);
+      else flash(errorText(err), 'error');
+      setBusy(false);
+    }
+  }
+
   return (
     <>
       <PageTitle
         eyebrow={t('Votre compte · Selly', 'Your account · Selly')}
         title={t('Abonnement', 'Billing')}
         description={t(
-          'Un abonnement prépayé, payé par carte avec Stripe. Pas de débit automatique, pas de commission Selly sur vos ventes.',
-          'A prepaid plan, paid by card through Stripe. No automatic charge, and no Selly commission on your sales.',
+          'Un abonnement Stripe : la carte est débitée à chaque période, avec une facture Stripe. Pas de commission Selly sur vos ventes.',
+          'A Stripe subscription: your card is charged each period and Stripe sends an invoice. No Selly commission on your sales.',
         )}
       />
       {confirming && (
@@ -119,6 +138,21 @@ export function Billing() {
               'Payment received by Stripe: updating your plan…',
             )}
           </span>
+        </div>
+      )}
+      {s?.status === 'grace' && (
+        <div className="banner" role="alert">
+          <span>
+            {t(
+              'Le dernier paiement a échoué. Stripe réessaie : mettez votre carte à jour avant la fin de la grâce pour garder votre boutique en ligne.',
+              'The last payment failed. Stripe will retry: update your card before the grace period ends to keep your shop online.',
+            )}
+          </span>
+          {canManage && (
+            <button type="button" className="button small" disabled={busy} onClick={manage}>
+              {t('Mettre à jour la carte', 'Update card')}
+            </button>
+          )}
         </div>
       )}
       <div className="page-grid">
@@ -190,30 +224,49 @@ export function Billing() {
         <section className="panel">
           <PanelHead
             title={t('Échéance', 'Renewal')}
-            sub={t(
-              'Votre formule se renouvelle quand vous le décidez',
-              'Your plan renews when you decide',
-            )}
+            sub={
+              s?.managed
+                ? t('Stripe renouvelle votre formule', 'Stripe renews your plan')
+                : t('Choisissez une formule pour continuer', 'Pick a plan to continue')
+            }
           />
           <div className="info-list">
             <InfoRow
               label={t('État', 'Status')}
               value={s ? (statusLabel[s.status] ?? s.status) : t('Pas d’abonnement', 'No plan')}
             />
-            {s && end && (
+            {s?.billing_months && (
               <InfoRow
-                label={
-                  s.status === 'grace'
-                    ? t('Fin de la grâce', 'Grace period ends')
-                    : t('Fin de la période', 'Period ends')
-                }
-                value={`${fmtLongDate(end)} · ${Math.max(0, daysUntil(end))} ${t('j', 'd')}`}
+                label={t('Facturation', 'Billing')}
+                value={t(
+                  `Tous les ${s.billing_months} mois`,
+                  s.billing_months === 1 ? 'Every month' : `Every ${s.billing_months} months`,
+                )}
               />
             )}
-            {s?.next_plan_id && (
+            {s && (
               <InfoRow
-                label={t('Ensuite', 'Next')}
-                value={plans.data.data.find((p) => p.id === s.next_plan_id)?.name ?? s.next_plan_id}
+                label={
+                  s.status === 'grace' && s.grace_ends_at
+                    ? t('Fin de la grâce', 'Grace period ends')
+                    : s.cancel_at_period_end
+                      ? t('Se termine le', 'Ends on')
+                      : s.managed && s.status === 'active'
+                        ? t('Prochain renouvellement', 'Renews on')
+                        : s.trial
+                          ? t('Fin de l’essai', 'Trial ends')
+                          : t('Fin de la période', 'Period ends')
+                }
+                value={`${fmtLongDate(
+                  s.status === 'grace' && s.grace_ends_at ? s.grace_ends_at : s.current_period_end,
+                )} · ${Math.max(
+                  0,
+                  daysUntil(
+                    s.status === 'grace' && s.grace_ends_at
+                      ? s.grace_ends_at
+                      : s.current_period_end,
+                  ),
+                )} ${t('j', 'd')}`}
               />
             )}
             <InfoRow
@@ -221,70 +274,99 @@ export function Billing() {
               value={t('Carte, avec Stripe', 'Card, through Stripe')}
             />
           </div>
-          <div className="draft-note" style={{ margin: '0 22px 22px' }}>
-            {t(
-              'Le renouvellement n’est jamais automatique. Choisissez une période et réglez-la quand vous voulez. Les jours restants sont conservés.',
-              'Renewal is never automatic. Pick a period and pay whenever you like. Days you have left are kept.',
-            )}
-          </div>
-          {pending?.checkout_url && (
+          {s?.cancel_at_period_end && (
+            <div className="draft-note" style={{ margin: '0 22px 22px' }}>
+              {t(
+                `Votre abonnement s’arrête le ${fmtLongDate(s.current_period_end)}. Vous pouvez le reprendre depuis « Gérer la facturation ».`,
+                `Your plan cancels on ${fmtLongDate(s.current_period_end)}. You can resume it from “Manage billing”.`,
+              )}
+            </div>
+          )}
+          {canManage && (
             <div style={{ padding: '0 22px 22px' }}>
-              <a className="button small" href={pending.checkout_url}>
-                {t('Reprendre le paiement en cours', 'Resume the payment in progress')}
-              </a>
+              <button
+                type="button"
+                className="button primary"
+                style={{ width: '100%' }}
+                disabled={busy}
+                onClick={manage}
+              >
+                <ExternalLink size={14} /> {t('Gérer la facturation', 'Manage billing')}
+              </button>
+              <p style={{ margin: '10px 0 0', fontSize: 13, opacity: 0.75 }}>
+                {t(
+                  'Sur Stripe : changer de formule, mettre à jour la carte, annuler, télécharger les factures.',
+                  'On Stripe: change plan, update your card, cancel, download invoices.',
+                )}
+              </p>
             </div>
           )}
         </section>
-        <section className="panel">
-          <PanelHead
-            title={t('Renouveler ou changer', 'Renew or change plan')}
-            sub={t('Vous payez sur la page sécurisée de Stripe', 'You pay on Stripe’s secure page')}
-          />
-          <div className="info-list">
-            <div className="info-row">
-              <span>{t('Formule', 'Plan')}</span>
-              <select
-                className="select"
-                aria-label={t('Formule', 'Plan')}
-                value={chosen}
-                onChange={(e) => setPlanId(e.target.value as PlanId)}
-              >
-                {plans.data.data.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} · {fmtMoney(p.monthly_price)} / {t('mois', 'month')}
-                  </option>
-                ))}
-              </select>
+        {canSubscribe && (
+          <section className="panel">
+            <PanelHead
+              title={t('Choisir une formule', 'Choose a plan')}
+              sub={t(
+                'Vous payez sur la page sécurisée de Stripe',
+                'You pay on Stripe’s secure page',
+              )}
+            />
+            <div className="info-list">
+              <div className="info-row">
+                <span>{t('Formule', 'Plan')}</span>
+                <select
+                  className="select"
+                  aria-label={t('Formule', 'Plan')}
+                  value={chosen}
+                  onChange={(e) => setPlanId(e.target.value as PlanId)}
+                >
+                  {plans.data.data.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {fmtMoney(p.monthly_price)} / {t('mois', 'month')}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {plan?.periods.map((p) => (
+                <label className="info-row" key={p.months} style={{ cursor: 'pointer' }}>
+                  <span>
+                    <input
+                      type="radio"
+                      name="months"
+                      checked={months === p.months}
+                      onChange={() => setMonths(p.months as 1 | 3 | 12)}
+                      style={{ accentColor: '#173b32' }}
+                    />{' '}
+                    {t(
+                      `Tous les ${p.months} mois`,
+                      p.months === 1 ? 'Every month' : `Every ${p.months} months`,
+                    )}
+                    {p.discount_pct > 0 && <Badge tone="paid">−{p.discount_pct} %</Badge>}
+                  </span>
+                  <b>{fmtMoney(p.price)}</b>
+                </label>
+              ))}
             </div>
-            {plan?.periods.map((p) => (
-              <label className="info-row" key={p.months} style={{ cursor: 'pointer' }}>
-                <span>
-                  <input
-                    type="radio"
-                    name="months"
-                    checked={months === p.months}
-                    onChange={() => setMonths(p.months)}
-                    style={{ accentColor: '#173b32' }}
-                  />{' '}
-                  {p.months} {t('mois', p.months === 1 ? 'month' : 'months')}
-                  {p.discount_pct > 0 && <Badge tone="paid">−{p.discount_pct} %</Badge>}
-                </span>
-                <b>{fmtMoney(p.price)}</b>
-              </label>
-            ))}
-          </div>
-          <div style={{ padding: '0 22px 22px' }}>
-            <button
-              type="button"
-              className="button primary"
-              style={{ width: '100%' }}
-              disabled={busy || !period}
-              onClick={pay}
-            >
-              <Zap size={14} /> {t('Payer', 'Pay')} {period ? fmtMoney(period.price) : ''}
-            </button>
-          </div>
-        </section>
+            <div style={{ padding: '0 22px 22px' }}>
+              <button
+                type="button"
+                className="button primary"
+                style={{ width: '100%' }}
+                disabled={busy || !period}
+                onClick={subscribe}
+              >
+                <Zap size={14} /> {t('S’abonner', 'Subscribe')}{' '}
+                {period ? `· ${fmtMoney(period.price)}` : ''}
+              </button>
+              <p style={{ margin: '10px 0 0', fontSize: 13, opacity: 0.75 }}>
+                {t(
+                  'Renouvelé automatiquement à chaque période. Vous pouvez annuler à tout moment.',
+                  'Renews automatically each period. Cancel any time.',
+                )}
+              </p>
+            </div>
+          </section>
+        )}
         <section className="panel">
           <PanelHead
             title={t('Ce qui est inclus', 'What is included')}
@@ -324,36 +406,58 @@ export function Billing() {
       {(history.data?.data.length ?? 0) > 0 && (
         <section className="panel" style={{ marginTop: 24 }}>
           <PanelHead
-            title={t('Paiements', 'Payments')}
-            sub={t('Vos paiements d’abonnement', 'Your plan payments')}
+            title={t('Factures', 'Invoices')}
+            sub={t('Vos factures d’abonnement Stripe', 'Your Stripe plan invoices')}
           />
           <div className="info-list">
             {history.data?.data.map((p) => (
               <InfoRow
                 key={p.id}
-                label={`${plans.data?.data.find((x) => x.id === p.plan_id)?.name ?? p.plan_id} · ${p.months} ${t('mois', p.months === 1 ? 'month' : 'months')} · ${fmtLongDate(p.created_at)}`}
+                label={`${planName(p.plan_id)} · ${t(
+                  `${p.months} mois`,
+                  `${p.months} ${p.months === 1 ? 'month' : 'months'}`,
+                )} · ${fmtLongDate(p.created_at)}`}
                 value={
                   <>
                     {fmtMoney(p.amount)}{' '}
-                    <Badge
-                      tone={
-                        p.status === 'paid' ? 'paid' : p.status === 'pending' ? 'pending' : 'muted'
-                      }
-                    >
-                      {p.status === 'paid'
-                        ? t('Payée', 'Paid')
-                        : p.status === 'pending'
-                          ? t('À payer', 'Unpaid')
-                          : p.status === 'expired'
-                            ? t('Expirée', 'Expired')
-                            : t('Annulée', 'Cancelled')}
+                    <Badge tone={p.status === 'paid' ? 'paid' : 'alert'}>
+                      {p.status === 'paid' ? t('Payée', 'Paid') : t('Échec', 'Failed')}
                     </Badge>
+                    {p.invoice_url && (
+                      <>
+                        {' '}
+                        <a href={p.invoice_url} target="_blank" rel="noopener noreferrer">
+                          {t('Voir la facture', 'View invoice')}
+                        </a>
+                      </>
+                    )}
+                    {p.invoice_pdf && (
+                      <>
+                        {' · '}
+                        <a href={p.invoice_pdf} target="_blank" rel="noopener noreferrer">
+                          PDF
+                        </a>
+                      </>
+                    )}
                   </>
                 }
               />
             ))}
           </div>
         </section>
+      )}
+      {askPassword && (
+        <StepUpModal
+          reason={t(
+            'Pour gérer votre facturation, confirmez d’abord que c’est bien vous.',
+            'To manage your billing, first confirm it is you.',
+          )}
+          onClose={() => setAskPassword(false)}
+          onDone={() => {
+            setAskPassword(false);
+            manage();
+          }}
+        />
       )}
     </>
   );
