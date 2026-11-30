@@ -2,7 +2,7 @@
 # when the blueprint is created.
 services:
   - type: web
-    name: selly-api
+    name: selly-api-v2
     runtime: docker
     plan: free
     region: frankfurt
